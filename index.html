@@ -1,23 +1,89 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f8f7f4">
-  <title>SECRET SCENTS — Scent is a personal story</title>
-  <link rel="stylesheet" href="style.css">
-  <script defer src="app.js"></script>
-</head>
-<body>
-  <div class="announcement">A LITTLE LUXURY, EVERY DAY <span>✳</span> COMPLIMENTARY DELIVERY ON ORDERS OVER RS. 5,000 <span>✳</span> MADE TO BE REMEMBERED</div>
-  <header class="header">
-    <div class="header-left"><button class="icon mobile-menu" data-action="menu" aria-label="Open menu">☰</button><nav class="nav" id="nav"><button data-action="shop">SHOP ALL</button><button data-action="woody">OUR SCENTS</button><button data-action="story">OUR STORY</button></nav></div>
-    <button class="brand" data-action="home">SECRET<span>✳</span>SCENTS<small>THE ART OF BEING YOU</small></button>
-    <div class="header-right"><button class="icon" data-action="search" aria-label="Search">⌕</button><button class="icon theme-btn" data-action="theme" id="theme-button" aria-label="Change theme">☼</button><button class="bag-button" data-action="bag" aria-label="Open bag">♧ <span id="bag-count">(0)</span></button></div>
-  </header>
-  <div id="search-area"></div>
-  <div id="page"></div>
-  <footer><div class="footer-top"><div><div class="footer-logo">SECRET<span>✳</span>SCENTS</div><p>A little luxury for the everyday.<br>Made to be remembered.</p></div><div class="footer-col"><b>EXPLORE</b><button data-action="shop">Shop all scents</button><button data-action="story">Our story</button><button data-action="admin">Admin dashboard</button></div><div class="footer-col"><b>THE DETAILS</b><span>Shipping &amp; returns</span><span>FAQs</span><span>Contact us</span></div><div class="newsletter"><b>THE SECRET'S OUT.</b><p>Notes on scent, stories, and special things. No noise, we promise.</p><form id="newsletter"><input type="email" placeholder="Your email address" required><button aria-label="Subscribe">→</button></form></div></div><div class="footer-bottom"><span>© 2026 SECRET SCENTS. ALL RIGHTS RESERVED.</span><span>MADE FOR YOUR EVERY MOOD &nbsp; ✳</span><span>INSTAGRAM &nbsp; / &nbsp; TIKTOK</span></div></footer>
-  <div id="modal-area"></div><div id="toast-area" aria-live="polite"></div>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f8f7f4" />
+    <title>SECRET SCENTS — Scent is a personal story</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <div class="announcement">
+      A LITTLE LUXURY, EVERY DAY <span>✳</span> COMPLIMENTARY DELIVERY ON ORDERS
+      OVER RS. 5,000 <span>✳</span> MADE TO BE REMEMBERED
+    </div>
+    <header class="header">
+      <div class="header-left">
+        <button
+          class="icon mobile-menu"
+          data-action="menu"
+          aria-label="Open menu"
+        >
+          ☰
+        </button>
+        <nav class="nav" id="nav">
+          <button data-action="shop">SHOP ALL</button
+          ><button data-action="woody">OUR SCENTS</button
+          ><button data-action="story">OUR STORY</button>
+        </nav>
+      </div>
+      <button class="brand" data-action="home">
+        SECRET<span>✳</span>SCENTS<small>THE ART OF BEING YOU</small>
+      </button>
+      <div class="header-right">
+        <button class="icon" data-action="search" aria-label="Search">⌕</button
+        ><button
+          class="icon theme-btn"
+          data-action="theme"
+          id="theme-button"
+          aria-label="Change theme"
+        >
+          ☼</button
+        ><button class="bag-button" data-action="bag" aria-label="Open bag">
+          ♧ <span id="bag-count">(0)</span>
+        </button>
+      </div>
+    </header>
+    <div id="search-area"></div>
+    <div id="page"></div>
+    <footer>
+      <div class="footer-top">
+        <div>
+          <div class="footer-logo">SECRET<span>✳</span>SCENTS</div>
+          <p>A little luxury for the everyday.<br />Made to be remembered.</p>
+        </div>
+        <div class="footer-col">
+          <b>EXPLORE</b><button data-action="shop">Shop all scents</button
+          ><button data-action="story">Our story</button
+          ><button data-action="admin">Admin dashboard</button>
+        </div>
+        <div class="footer-col">
+          <b>THE DETAILS</b><span>Shipping &amp; returns</span><span>FAQs</span
+          ><span>Contact us</span>
+        </div>
+        <div class="newsletter">
+          <b>THE SECRET'S OUT.</b>
+          <p>
+            Notes on scent, stories, and special things. No noise, we promise.
+          </p>
+          <form id="newsletter">
+            <input
+              type="email"
+              placeholder="Your email address"
+              required
+            /><button aria-label="Subscribe">→</button>
+          </form>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 SECRET SCENTS. ALL RIGHTS RESERVED.</span
+        ><span>MADE FOR YOUR EVERY MOOD &nbsp; ✳</span
+        ><span>INSTAGRAM &nbsp; / &nbsp; TIKTOK</span>
+      </div>
+    </footer>
+    <div id="modal-area"></div>
+    <div id="toast-area" aria-live="polite"></div>
+  </body>
 </html>
+
