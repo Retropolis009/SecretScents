@@ -10,8 +10,8 @@
   </head>
   <body>
     <div class="announcement">
-      A LITTLE LUXURY, EVERY DAY <span>✳</span> COMPLIMENTARY DELIVERY ON ORDERS
-      OVER RS. 5,000 <span>✳</span> MADE TO BE REMEMBERED
+      A LITTLE LUXURY, EVERY DAY <span>✳</span> COMPLIMENTARY DELIVERY ON
+      ORDERS OVER RS. 5,000 <span>✳</span> MADE TO BE REMEMBERED
     </div>
     <header class="header">
       <div class="header-left">
@@ -32,8 +32,7 @@
         SECRET<span>✳</span>SCENTS<small>THE ART OF BEING YOU</small>
       </button>
       <div class="header-right">
-        <button class="icon" data-action="search" aria-label="Search">⌕</button
-        ><button
+        <button
           class="icon theme-btn"
           data-action="theme"
           id="theme-button"
@@ -41,11 +40,22 @@
         >
           ☼</button
         ><button class="bag-button" data-action="bag" aria-label="Open bag">
-          ♧ <span id="bag-count">(0)</span>
+          <svg
+            class="bag-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            aria-hidden="true"
+          >
+            <path d="M4 8h16l-1 13H5L4 8Z" />
+            <path d="M8 9V6a4 4 0 0 1 8 0v3" />
+          </svg>
+          <span id="bag-count">(0)</span>
         </button>
       </div>
     </header>
-    <div id="search-area"></div>
+
     <div id="page"></div>
     <footer>
       <div class="footer-top">
@@ -86,4 +96,3 @@
     <div id="toast-area" aria-live="polite"></div>
   </body>
 </html>
-
