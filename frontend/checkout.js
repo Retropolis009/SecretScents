@@ -9,9 +9,26 @@ const esc = (v) =>
   );
 const money = (n) => "Rs. " + Number(n || 0).toLocaleString("en-PK");
 let cart = [];
+let cartSnapshot = null;
+let cartChanged = false;
 try {
-  cart = JSON.parse(localStorage.getItem("ss-cart")) || [];
+  cartSnapshot = localStorage.getItem("ss-cart");
+  const saved = JSON.parse(cartSnapshot);
+  if (Array.isArray(saved)) cart = saved.filter(item => item && typeof item.id === "string" && Number.isInteger(item.qty) && item.qty > 0 && item.qty <= 100);
 } catch {}
+function showCartChanged() {
+  const error = $("#order-error"), place = $("#place-order");
+  if (place) place.disabled = true;
+  if (error) {
+    error.textContent = "Your bag changed in another tab. Refresh checkout to review it before ordering.";
+  }
+}
+window.addEventListener("storage", (event) => {
+  if ((event.key === "ss-cart" || event.key === null) && event.newValue !== cartSnapshot) {
+    cartChanged = true;
+    showCartChanged();
+  }
+});
 let theme = "system";
 try {
   theme = JSON.parse(localStorage.getItem("ss-theme")) || "system";
@@ -81,11 +98,13 @@ async function start() {
   <aside class="checkout-summary"><div class="eyebrow">02 / YOUR BAG</div><h2>Order <em>summary.</em></h2>${items.map((i) => `<div class="cart-item"><img src="${esc(image(i.product))}" alt=""><div><div class="eyebrow">${esc(i.product.family)}</div><h3>${esc(i.product.name)}</h3><p>50 ML · QTY ${i.qty}</p></div><strong>${money(i.product.price * i.qty)}</strong></div>`).join("")}
   <div class="promo-box"><label for="promo-code">PROMOTION CODE</label><div class="promo-input"><input id="promo-code" maxlength="30" placeholder="Enter code" autocomplete="off"><button type="button" id="apply-promo">APPLY</button></div><p id="promo-message" aria-live="polite"></p></div>
   <div class="price-breakdown"><div><span>Subtotal</span><b id="subtotal">${money(subtotal)}</b></div><div><span>Discount</span><b id="discount">− ${money(0)}</b></div><div><span>Delivery</span><b id="delivery">Select a city</b></div><div class="cart-total"><span>Total</span><b id="total">—</b></div></div></aside>`;
+    if (cartChanged) showCartChanged();
     const input = $("#promo-code"),
       apply = $("#apply-promo"),
       place = $("#place-order"),
       city = $("#city");
     async function updateQuote(code) {
+      if (cartChanged) { showCartChanged(); return; }
       const current = ++requestId;
       validQuote = false;
       place.disabled = true;
@@ -105,6 +124,7 @@ async function start() {
           cityId: city.value,
         });
         if (current !== requestId) return;
+        if (cartChanged) { showCartChanged(); return; }
         appliedCode = q.promoCode;
         $("#subtotal").textContent = money(q.subtotal);
         $("#discount").textContent = "− " + money(q.discount);
@@ -116,6 +136,7 @@ async function start() {
         place.disabled = false;
       } catch (e) {
         if (current !== requestId) return;
+        if (cartChanged) { showCartChanged(); return; }
         appliedCode = "";
         $("#discount").textContent = "− " + money(0);
         $("#delivery").textContent = "—";
@@ -138,6 +159,7 @@ async function start() {
       e.preventDefault();
       const form = e.currentTarget;
       $("#order-error").textContent = "";
+      if (cartChanged) { showCartChanged(); return; }
       if (!validQuote) {
         $("#order-error").textContent =
           "Please select a delivery city and wait for the total.";
@@ -168,18 +190,19 @@ async function start() {
           expectedTotal: currentTotal,
         });
         try {
-          localStorage.removeItem("ss-cart");
+          if (!cartChanged && localStorage.getItem("ss-cart") === cartSnapshot) localStorage.removeItem("ss-cart");
         } catch {}
         $("#checkout-content").className = "order-success";
         $("#checkout-content").innerHTML =
           `<div class="eyebrow">ORDER RECEIVED</div><h2>Thank <em>you.</em></h2><p>Your order <strong>${esc(data.id)}</strong> is recorded for ${esc(data.city)}. Subtotal: <strong>${money(data.subtotal)}</strong>; discount: <strong>− ${money(data.discount)}</strong>; delivery: <strong>${money(data.deliveryFee)}</strong>; total: <strong>${money(data.total)}</strong>. Payment is cash on delivery. No online payment has been collected.</p><a href="/products.html" class="button black">BACK TO THE COLLECTION →</a>`;
       } catch (error) {
         $("#order-error").textContent = error.message;
-        place.disabled = false;
+        place.disabled = cartChanged;
         apply.disabled = false;
         city.disabled = false;
         input.disabled = false;
-        if (error.message.includes("changed")) {
+        if (cartChanged) showCartChanged();
+        else if (error.message.includes("changed")) {
           await updateQuote(appliedCode);
           $("#order-error").textContent =
             "Your total changed. Please review it before placing your order.";
@@ -191,3 +214,5 @@ async function start() {
   }
 }
 start();
+
+fetch('/api/store-profile').then(r=>r.ok?r.json():{}).then(profile=>{const labels={tiktok:'TikTok',instagram:'Instagram',facebook:'Facebook',whatsapp:'WhatsApp group'};const target=document.querySelector('#social-links');if(!target)return;target.innerHTML=Object.entries(labels).map(([key,label])=>{try{const u=new URL(profile[key]);if(u.protocol!=='https:')return '';return `<a href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`}catch{return ''}}).join('')}).catch(()=>{});

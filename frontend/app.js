@@ -1,4 +1,4 @@
-/* Secret Scents storefront, written in vanilla JavaScript. */
+/* Scentcode storefront, written in vanilla JavaScript. */
 const load = (key, fallback) => {
   try {
     return JSON.parse(localStorage.getItem(key)) ?? fallback;
@@ -6,9 +6,16 @@ const load = (key, fallback) => {
     return fallback;
   }
 };
+const normalizeCart = (cart) => {
+  if (!Array.isArray(cart)) return [];
+  const seen = new Set();
+  return cart.filter(item => item && typeof item.id === "string" && item.id.length > 0 &&
+    Number.isInteger(item.qty) && item.qty > 0 && item.qty <= 100 &&
+    !seen.has(item.id) && seen.add(item.id)).map(({id, qty}) => ({id, qty}));
+};
 const state = {
   products: [],
-  cart: load("ss-cart", []),
+  cart: normalizeCart(load("ss-cart", [])),
   orders: [],
   cities: [],
   orderId: null,
@@ -23,6 +30,8 @@ const state = {
   zoom: false,
   admin: null,
   promotions: [],
+  editingPromotion: null,
+  profile: { tiktok: "", instagram: "", facebook: "", whatsapp: "" },
   adminReviews: [],
   reviews: [],
   reviewProduct: "",
@@ -62,6 +71,7 @@ async function refreshAdmin() {
     state.promotions = await api("/api/admin/promotions");
     state.adminReviews = await api("/api/admin/reviews");
     state.cities = await api("/api/admin/delivery-cities");
+    state.profile = await api("/api/store-profile");
   } catch {
     state.admin = null;
     state.orders = [];
@@ -77,6 +87,9 @@ const esc = (value) =>
       ],
   );
 const money = (n) => "Rs. " + Number(n || 0).toLocaleString("en-PK");
+const socialLabels = { tiktok:'TikTok', instagram:'Instagram', facebook:'Facebook', whatsapp:'WhatsApp group' };
+function socialMarkup(profile){return Object.entries(socialLabels).map(([key,label])=>{const link=profile?.[key];if(!link)return '';try{const u=new URL(link);if(u.protocol!=='https:')return '';return `<a href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`}catch{return ''}}).join('')}
+function renderSocialLinks(){const target=$('#social-links');if(target)target.innerHTML=socialMarkup(state.profile)}
 const productImages = (p) =>
   Array.isArray(p.images) && p.images.length
     ? p.images
@@ -132,7 +145,7 @@ function persist(key, value) {
     localStorage.setItem("ss-" + key, JSON.stringify(value));
     return true;
   } catch {
-    notify("Browser storage is full. Remove an image or download a backup.");
+    notify(key === "cart" ? "Your bag could not be saved in this browser. It may not survive a refresh." : "Browser storage is unavailable.");
     return false;
   }
 }
@@ -173,12 +186,13 @@ function scrollToSection(id) {
 }
 function render() {
   document.documentElement.dataset.theme = state.theme;
+  renderSocialLinks();
   document.body.classList.toggle(
     "admin-mode",
     route() === "admin" && !!state.admin,
   );
   $("#theme-button").title = "Theme: " + state.theme;
-  $("#bag-count").textContent = `(${items().reduce((s, x) => s + x.qty, 0)})`;
+  $("#bag-count").textContent = `(${state.cart.reduce((s, x) => s + x.qty, 0)})`;
   const p = state.products.find((x) => "product/" + x.id === route());
   $("#page").innerHTML =
     route() === "admin"
@@ -219,7 +233,7 @@ function productList(isCollection = route() === "collection") {
     list.sort((a, b) => b.price - a.price);
   if (!isCollection) list = list.slice(0, 4);
   return list.length
-    ? `<div class="product-grid">${list.map((p) => `<article class="product-card"><div class="product-image ${esc(p.shade || "one")}" data-action="product" data-id="${esc(p.id)}"><img src="${esc(image(p))}" alt="${esc(p.name)}">${p.tag ? `<span class="product-tag">${esc(p.tag)}</span>` : ""}<button class="quick-add" data-action="add" data-id="${esc(p.id)}" aria-label="Add ${esc(p.name)} to bag">＋</button></div><div class="product-meta"><span>${esc(p.family)}</span><span>50 ML</span></div><button class="product-title" data-action="product" data-id="${esc(p.id)}">${esc(p.name)} <span>↗</span></button><div class="product-bottom"><span>${esc(p.notes)}</span><strong>${money(p.price)}</strong></div>${p.review_count ? `<div class="card-review"><span>★ ${Number(p.review_average).toFixed(1)} · ${p.review_count} review${p.review_count === 1 ? "" : "s"}</span><p>“${esc(p.latest_review?.body || "")}”</p><small>— ${esc(p.latest_review?.name || "Customer")}</small></div>` : `<div class="card-review muted">No reviews yet</div>`}${(p.tags || []).length ? `<div class="tag-list">${p.tags.map((tag) => `<button data-action="tag" data-value="${esc(tag)}">${esc(tag)}</button>`).join("")}</div>` : ""}</article>`).join("")}</div>`
+    ? `<div class="product-grid">${list.map((p) => `<article class="product-card"><div class="product-image ${esc(p.shade || "one")}" data-action="product" data-id="${esc(p.id)}"><img src="${esc(image(p))}" alt="${esc(p.name)}">${p.tag ? `<span class="product-tag">${esc(p.tag)}</span>` : ""}<button class="quick-add" data-action="add" data-id="${esc(p.id)}" aria-label="Add ${esc(p.name)} to bag">＋</button></div><div class="product-meta"><span>${esc(p.family)}</span><span>50 ML</span></div><button class="product-title" data-action="product" data-id="${esc(p.id)}">${esc(p.name)} <span>↗</span></button><div class="product-bottom"><span>${esc(p.notes)}</span><strong>${money(p.price)}</strong></div>${p.description ? `<p class="card-description">${esc(p.description)}</p>` : ""}${p.review_count ? `<div class="card-review"><span>★ ${Number(p.review_average).toFixed(1)} · ${p.review_count} review${p.review_count === 1 ? "" : "s"}</span><p>“${esc(p.latest_review?.body || "")}”</p><small>— ${esc(p.latest_review?.name || "Customer")}</small></div>` : `<div class="card-review muted">No reviews yet</div>`}${(p.tags || []).length ? `<div class="tag-list">${p.tags.map((tag) => `<button data-action="tag" data-value="${esc(tag)}">${esc(tag)}</button>`).join("")}</div>` : ""}</article>`).join("")}</div>`
     : '<div class="empty">No scents found. Try another filter.</div>';
 }
 function productPage(p) {
@@ -232,7 +246,7 @@ function productPage(p) {
           )
           .join("")}</div>`
       : ""
-  }</div><div class="detail-copy"><div class="eyebrow">SECRET SCENTS / EAU DE PARFUM</div><h1>${esc(p.name)}</h1><div class="stars">${p.review_count ? "★".repeat(Math.round(p.review_average)) + "☆".repeat(5 - Math.round(p.review_average)) : "☆ ☆ ☆ ☆ ☆"} <span>${p.review_count || 0} CUSTOMER REVIEWS</span></div><p class="detail-price">${money(p.price)}</p><p class="detail-description">A scent that stays with you, long after the moment has passed. Thoughtfully composed to feel like you, only a little more unforgettable.</p><div class="detail-line"><span>SCENT FAMILY</span><b>${esc(p.family)}</b></div><div class="detail-line"><span>NOTES</span><b>${esc(p.notes)}</b></div><div class="detail-line"><span>TAGS</span><b>${esc((p.tags || []).join(", ") || "—")}</b></div><div class="detail-line"><span>SIZE</span><b>50 ML / 1.7 FL OZ</b></div><button class="button black wide" data-action="add" data-id="${esc(p.id)}">ADD TO BAG — ${money(p.price)} <span>→</span></button><p class="detail-foot">✳ &nbsp; Crafted for the moments worth remembering.</p></div></div>${reviewSection(p)}</main>`;
+  }</div><div class="detail-copy"><div class="eyebrow">SCENTCODE / EAU DE PARFUM</div><h1>${esc(p.name)}</h1><div class="stars">${p.review_count ? "★".repeat(Math.round(p.review_average)) + "☆".repeat(5 - Math.round(p.review_average)) : "☆ ☆ ☆ ☆ ☆"} <span>${p.review_count || 0} CUSTOMER REVIEWS</span></div><p class="detail-price">${money(p.price)}</p>${p.description ? `<p class="detail-description">${esc(p.description)}</p>` : ""}<div class="detail-line"><span>SCENT FAMILY</span><b>${esc(p.family)}</b></div><div class="detail-line"><span>NOTES</span><b>${esc(p.notes)}</b></div><div class="detail-line"><span>TAGS</span><b>${esc((p.tags || []).join(", ") || "—")}</b></div><div class="detail-line"><span>SIZE</span><b>50 ML / 1.7 FL OZ</b></div><button class="button black wide" data-action="add" data-id="${esc(p.id)}">ADD TO BAG — ${money(p.price)} <span>→</span></button><p class="detail-foot">✳ &nbsp; Crafted for the moments worth remembering.</p></div></div>${reviewSection(p)}</main>`;
 }
 function reviewSection(p) {
   const reviews = state.reviewProduct === p.id ? state.reviews : [];
@@ -244,8 +258,17 @@ function orderTable(orders) {
     : '<div class="empty">No orders yet. New orders will appear here.</div>';
 }
 function orderDetails(o) {
-  return `<div class="overlay" data-action="close-order"><div class="order-modal"><div class="panel-heading"><div><div class="eyebrow">ORDER DETAILS</div><h2>${esc(o.id)}</h2><p class="muted">${esc(new Date(o.date).toLocaleString())} · ${esc(o.status)}</p></div><button class="icon" data-action="close-order" aria-label="Close order">×</button></div><div class="order-info-grid"><div><h3>Customer</h3><p>${esc(o.customer)}<br>${esc(o.email)}<br>${esc(o.phone || "Phone not recorded")}</p></div><div><h3>Delivery</h3><p>${esc(o.address)}<br>${esc(o.city || "City not recorded")}${o.postal_code ? ", " + esc(o.postal_code) : ""}<br>Pakistan</p></div><div><h3>Payment</h3><p>${esc(o.payment_method || "Not recorded")}<br>No online payment collected</p></div></div>${o.order_note ? `<p class="order-note"><strong>Delivery notes:</strong> ${esc(o.order_note)}</p>` : ""}<h3>Items ordered</h3><div class="order-items">${o.items.map((i) => `<div><span>${esc(i.name)} <small>× ${i.qty}</small></span><strong>${money(i.price * i.qty)}</strong></div>`).join("")}</div><div class="order-totals"><div><span>Subtotal</span><b>${money(o.subtotal ?? o.total)}</b></div><div><span>Discount ${o.promo_code ? "(" + esc(o.promo_code) + ")" : ""}</span><b>− ${money(o.discount || 0)}</b></div><div><span>Delivery</span><b>${money(o.delivery_fee || 0)}</b></div><div class="order-grand"><span>Total</span><b>${money(o.total)}</b></div></div></div></div>`;
+  return `<div class="overlay" data-action="close-order"><div class="order-modal"><div class="panel-heading"><div><div class="eyebrow">ORDER DETAILS</div><h2>${esc(o.id)}</h2><p class="muted">${esc(new Date(o.date).toLocaleString())} · ${esc(o.status)}</p></div><button class="icon" data-action="close-order" aria-label="Close order">×</button></div><div class="order-info-grid"><div><h3>Customer</h3><p>${esc(o.customer)}<br>${esc(o.email)}<br>${esc(o.phone || "Phone not recorded")}</p></div><div><h3>Delivery</h3><p>${esc(o.address)}<br>${esc(o.city || "City not recorded")}${o.postal_code ? ", " + esc(o.postal_code) : ""}<br>Pakistan</p></div><div><h3>Payment</h3><p>${esc(o.payment_method || "Not recorded")}<br>No online payment collected</p></div></div>${o.order_note ? `<p class="order-note"><strong>Delivery notes:</strong> ${esc(o.order_note)}</p>` : ""}<div class="invoice-actions"><button class="outline-btn" data-action="copy-invoice">COPY INVOICE</button><button class="button black" data-action="download-invoice">DOWNLOAD INVOICE ↓</button></div><h3>Items ordered</h3><div class="order-items">${o.items.map((i) => `<div><span>${esc(i.name)} <small>× ${i.qty}</small></span><strong>${money(i.price * i.qty)}</strong></div>`).join("")}</div><div class="order-totals"><div><span>Subtotal</span><b>${money(o.subtotal ?? o.total)}</b></div><div><span>Discount ${o.promo_code ? "(" + esc(o.promo_code) + ")" : ""}</span><b>− ${money(o.discount || 0)}</b></div><div><span>Delivery</span><b>${money(o.delivery_fee || 0)}</b></div><div class="order-grand"><span>Total</span><b>${money(o.total)}</b></div></div></div></div>`;
 }
+function invoiceText(o){
+  const lines=['SCENTCODE — ORDER INVOICE','────────────────────────────','Invoice / Order: '+o.id,'Order date: '+new Date(o.date).toLocaleString('en-PK',{timeZone:'Asia/Karachi',dateStyle:'medium',timeStyle:'short'})+' (Pakistan time)','Order status: '+o.status,'','CUSTOMER','Name: '+o.customer,'Phone: '+(o.phone||'Not recorded'),'Email: '+o.email,'','DELIVERY','Address: '+o.address,'City: '+(o.city||'Not recorded'),'Postal code: '+(o.postal_code||'Not provided'),'Country: Pakistan','Delivery instructions: '+(o.order_note||'None'),'','ITEMS'];
+  o.items.forEach((i,n)=>lines.push(`${n+1}. ${i.name} — ${i.qty} × ${money(i.price)} = ${money(i.qty*i.price)}`));
+  lines.push('','PRICING','Product subtotal: '+money(o.subtotal??o.total),'Promotion: '+(o.promo_code||'None'),'Discount: − '+money(o.discount||0),'Delivery charge: '+money(o.delivery_fee||0),'ORDER TOTAL: '+money(o.total),'','PAYMENT','Method: '+(o.payment_method||'Not recorded'),'Payment status: Not tracked in store','No online payment was collected.','','Thank you for shopping with Scentcode.');
+  return lines.join('\n');
+}
+async function copyInvoice(text){if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);return}const area=document.createElement('textarea');area.value=text;area.style.position='fixed';area.style.opacity='0';document.body.append(area);area.select();const ok=document.execCommand('copy');area.remove();if(!ok)throw Error('Could not copy. Please download the invoice instead.')}
+function localDateInput(value){if(!value)return '';const d=new Date(value);if(Number.isNaN(d.getTime()))return '';return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+function promoStatus(p){if(!p.active)return 'Inactive';const now=Date.now();if(p.starts_at&&Date.parse(p.starts_at)>now)return 'Scheduled';if(p.ends_at&&Date.parse(p.ends_at)<=now)return 'Expired';if(p.usage_limit!=null&&p.used_count>=p.usage_limit)return 'Limit reached';return 'Active'}
 function editorGallery() {
   const p = state.editing;
   $("#editor-gallery").innerHTML = (p.images || [])
@@ -266,10 +289,11 @@ function updateProductPreview() {
       name: f.get("name"),
       family: f.get("family"),
       notes: f.get("notes"),
+      description: f.get("description"),
       price: Number(f.get("price")),
       tag: f.get("tag"),
     };
-  preview.innerHTML = `<div class="eyebrow">LIVE PREVIEW · PRODUCT CARD</div><div class="preview-card"><div class="product-image"><img src="${esc(image(p))}" alt="Preview">${p.tag ? `<span class="product-tag">${esc(p.tag)}</span>` : ""}</div><div class="product-meta"><span>${esc(p.family || "SCENT FAMILY")}</span><span>50 ML</span></div><div class="product-title">${esc(p.name || "Your product name")} ↗</div><div class="product-bottom"><span>${esc(p.notes || "Fragrance notes")}</span><strong>${money(p.price)}</strong></div></div><p class="muted">Your first image is the cover. Save to publish your changes.</p>`;
+  preview.innerHTML = `<div class="eyebrow">LIVE PREVIEW · PRODUCT CARD</div><div class="preview-card"><div class="product-image"><img src="${esc(image(p))}" alt="Preview">${p.tag ? `<span class="product-tag">${esc(p.tag)}</span>` : ""}</div><div class="product-meta"><span>${esc(p.family || "SCENT FAMILY")}</span><span>50 ML</span></div><div class="product-title">${esc(p.name || "Your product name")} ↗</div><div class="product-bottom"><span>${esc(p.notes || "Fragrance notes")}</span><strong>${money(p.price)}</strong></div>${p.description ? `<p class="card-description">${esc(p.description)}</p>` : ""}</div><p class="muted">Your first image is the cover. Save to publish your changes.</p>`;
 }
 function loginPage() {
   return `<main class="admin wrap"><div class="login-card"><div class="eyebrow"><span class="dot"></span> ADMINISTRATION</div><h1>Welcome <em>back.</em></h1><p>Sign in to manage your store, orders, and collection.</p><form class="checkout" id="login-form"><label>EMAIL<input name="email" type="email" autocomplete="username" required></label><label>PASSWORD<input name="password" type="password" autocomplete="current-password" required></label><p class="form-error" id="login-error" role="alert"></p><button class="button black wide">SIGN IN →</button></form></div></main>`;
@@ -285,14 +309,17 @@ function adminPage() {
     content = `<div class="admin-panel"><div class="panel-heading"><div><div class="eyebrow">YOUR COLLECTION</div><h2>Manage <em>products.</em></h2></div><button class="button black" data-action="new-product">ADD PRODUCT ＋</button></div><div class="admin-products">${state.products.map((p) => `<div class="admin-product"><img src="${esc(image(p))}" alt=""><div><strong>${esc(p.name)}</strong><small>${esc(p.family)} · ${money(p.price)}</small></div><button class="outline-btn" data-action="edit" data-id="${esc(p.id)}">EDIT</button><button class="icon" data-action="delete" data-id="${esc(p.id)}" aria-label="Delete ${esc(p.name)}">×</button></div>`).join("")}</div></div>`;
   if (state.tab === "Orders")
     content = `<div class="admin-panel"><div class="panel-heading"><div><div class="eyebrow">YOUR CUSTOMERS</div><h2>All <em>orders.</em></h2></div></div>${orderTable(state.orders)}</div>`;
-  if (state.tab === "Promotions")
-    content = `<div class="admin-panel"><div class="panel-heading"><div><div class="eyebrow">SPECIAL OFFERS</div><h2>Promotion <em>codes.</em></h2></div></div><p class="admin-explainer">Create percentage discounts. Codes are checked again when an order is placed.</p><form id="promotion-form" class="promotion-form"><label>CODE<input name="code" placeholder="e.g. SUMMER10" pattern="[A-Za-z0-9_-]{3,30}" required></label><label>DISCOUNT %<input name="percent" type="number" min="1" max="100" required></label><button class="button black">CREATE CODE ＋</button></form><div class="table-wrap"><table><thead><tr><th>CODE</th><th>DISCOUNT</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${state.promotions.map((p) => `<tr><td>${esc(p.code)}</td><td>${p.percent}%</td><td>${p.active ? "Active" : "Inactive"}</td><td><button class="outline-btn" data-action="toggle-promo" data-id="${esc(p.code)}" data-active="${p.active}">${p.active ? "DEACTIVATE" : "ACTIVATE"}</button> <button class="outline-btn" data-action="delete-promo" data-id="${esc(p.code)}">DELETE</button></td></tr>`).join("")}</tbody></table></div></div>`;
+  if (state.tab === "Promotions") {
+    const p=state.editingPromotion||{};
+    content = `<div class="admin-panel"><div class="panel-heading"><div><div class="eyebrow">SPECIAL OFFERS</div><h2>Promotion <em>codes.</em></h2></div></div><p class="admin-explainer">Schedule offers, choose a fixed amount or percentage, and set optional conditions. Times use your device’s local time.</p><form id="promotion-form" class="promo-editor"><label>CODE<input name="code" value="${esc(p.code||'')}" placeholder="e.g. SUMMER10" pattern="[A-Za-z0-9_-]{3,30}" ${p.code?'readonly':''} required></label><label>DISCOUNT TYPE<select name="discount_type"><option value="percent" ${p.discount_type!=='flat'?'selected':''}>Percentage (%)</option><option value="flat" ${p.discount_type==='flat'?'selected':''}>Flat amount (Rs.)</option></select></label><label>VALUE<input name="discount_value" type="number" min="1" max="100000000" value="${esc(p.discount_value??'')}" required></label><label>START (OPTIONAL)<input name="starts_at" type="datetime-local" value="${localDateInput(p.starts_at)}"></label><label>END (OPTIONAL)<input name="ends_at" type="datetime-local" value="${localDateInput(p.ends_at)}"></label><label>MINIMUM SUBTOTAL (RS.)<input name="min_subtotal" type="number" min="0" max="100000000" value="${esc(p.min_subtotal??0)}"></label><label>MAX DISCOUNT (RS., OPTIONAL)<input name="max_discount" type="number" min="1" max="100000000" value="${esc(p.max_discount??'')}"></label><label>USAGE LIMIT (OPTIONAL)<input name="usage_limit" type="number" min="1" max="10000000" value="${esc(p.usage_limit??'')}"></label><div class="promo-actions"><button class="button black">${p.code?'SAVE CHANGES':'CREATE CODE ＋'}</button>${p.code?'<button type="button" class="outline-btn" data-action="cancel-promo">CANCEL</button>':''}</div></form><div class="table-wrap"><table><thead><tr><th>CODE</th><th>DISCOUNT</th><th>VALIDITY / USES</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${state.promotions.map(p=>`<tr><td><strong>${esc(p.code)}</strong></td><td>${p.discount_type==='flat'?money(p.discount_value):p.discount_value+'%'}</td><td><small>From: ${p.starts_at?esc(new Date(p.starts_at).toLocaleString()):'Immediately'}<br>Until: ${p.ends_at?esc(new Date(p.ends_at).toLocaleString()):'No expiry'}<br>Uses: ${p.used_count}${p.usage_limit!=null?' / '+p.usage_limit:''}</small></td><td>${promoStatus(p)}</td><td><button class="outline-btn" data-action="edit-promo" data-id="${esc(p.code)}">EDIT</button> <button class="outline-btn" data-action="toggle-promo" data-id="${esc(p.code)}" data-active="${p.active}">${p.active?'DEACTIVATE':'ACTIVATE'}</button> <button class="outline-btn" data-action="delete-promo" data-id="${esc(p.code)}">DELETE</button></td></tr>`).join('')}</tbody></table></div></div>`;
+  }
   if (state.tab === "Reviews")
     content = `<div class="admin-panel"><div class="panel-heading"><div><div class="eyebrow">CUSTOMER FEEDBACK</div><h2>Customer <em>reviews.</em></h2></div></div>${state.adminReviews.length ? state.adminReviews.map((r) => `<article class="admin-review"><div><strong>${esc(r.product_name)} · ${"★".repeat(r.rating)}</strong><p>${esc(r.body)}</p><small>${esc(r.name)} · ${esc(new Date(r.date).toLocaleDateString())}</small></div><button class="outline-btn" data-action="delete-review" data-id="${esc(r.id)}">DELETE</button></article>`).join("") : '<div class="empty">No reviews yet.</div>'}</div>`;
   if (state.tab === "Delivery cities")
-    content = `<div class="admin-panel"><div class="panel-heading"><div><div class="eyebrow">PAKISTAN DELIVERY</div><h2>Cities &amp; <em>rates.</em></h2></div></div><p class="admin-explainer">Enable the cities you serve and set their delivery charges in rupees. The starting Rs. 250 rates are placeholders; review them before launch. Checkout calculates the charge on the server.</p><div class="city-list">${state.cities.map((c) => `<form class="city-row" data-id="${esc(c.id)}"><strong>${esc(c.name)}</strong><label>DELIVERY FEE (RS.)<input name="fee" type="number" min="0" max="1000000" value="${c.fee}" required></label><label class="city-active"><input name="active" type="checkbox" ${c.active ? "checked" : ""}> Enabled</label><button class="outline-btn">SAVE</button></form>`).join("")}</div></div>`;
+    content = `<div class="admin-panel"><div class="panel-heading"><div><div class="eyebrow">PAKISTAN DELIVERY</div><h2>Cities &amp; <em>rates.</em></h2></div></div><p class="admin-explainer">Add the Pakistani cities you serve and set their delivery charges in rupees. Checkout calculates the charge on the server.</p><form id="city-create" class="promotion-form"><label>CITY NAME<input name="name" maxlength="100" placeholder="e.g. Karachi" required></label><label>DELIVERY FEE (RS.)<input name="fee" type="number" min="0" max="1000000" required></label><button class="button black">ADD CITY ＋</button></form><div class="city-list">${state.cities.map((c) => `<form class="city-row" data-id="${esc(c.id)}"><strong>${esc(c.name)}</strong><label>DELIVERY FEE (RS.)<input name="fee" type="number" min="0" max="1000000" value="${c.fee}" required></label><label class="city-active"><input name="active" type="checkbox" ${c.active ? "checked" : ""}> Enabled</label><div class="city-actions"><button class="outline-btn">SAVE</button><button type="button" class="outline-btn" data-action="delete-city" data-id="${esc(c.id)}">REMOVE</button></div></form>`).join("")}</div></div>`;
+  if(state.tab==='Social links') content=`<div class="admin-panel data-panel"><div class="eyebrow">STAY CONNECTED</div><h2>Your social <em>links.</em></h2><p>Add your public profile URLs and WhatsApp group invite. Empty fields are hidden from the storefront.</p><form id="social-form" class="social-form">${Object.entries(socialLabels).map(([key,label])=>`<label>${esc(label.toUpperCase())}<input name="${key}" type="url" maxlength="500" value="${esc(state.profile[key]||'')}" placeholder="https://"></label>`).join('')}<p class="muted">Use HTTPS links to the relevant platform. WhatsApp groups must use chat.whatsapp.com.</p><button class="button black">SAVE LINKS ✓</button></form></div>`;
   if (state.tab === "Data & backup")
-    content = `<div class="admin-panel data-panel"><div class="eyebrow">KEEP IT SAFE</div><h2>Your store <em>data.</em></h2><p>Download a JSON backup of your products, orders, reviews, promotions and delivery rates, including uploaded images. Restore it to the database when you need it. Export an Excel workbook for a spreadsheet-friendly view.</p><div class="data-actions"><button class="button black" data-action="backup">DOWNLOAD JSON BACKUP ↓</button><label class="outline-btn upload-label">RESTORE BACKUP<input id="restore" type="file" accept="application/json,.json"></label><button class="outline-btn" data-action="xlsx">DOWNLOAD XLSX</button></div></div>`;
+    content = `<div class="admin-panel data-panel"><div class="eyebrow">KEEP IT SAFE</div><h2>Your store <em>data.</em></h2><p>Download a JSON backup of your products, orders, reviews, promotions, social links and delivery rates, including uploaded images. Restore it to the database when you need it. Export an Excel workbook for a spreadsheet-friendly view.</p><div class="data-actions"><button class="button black" data-action="backup">DOWNLOAD JSON BACKUP ↓</button><label class="outline-btn upload-label">RESTORE BACKUP<input id="restore" type="file" accept="application/json,.json"></label><button class="outline-btn" data-action="xlsx">DOWNLOAD XLSX</button></div></div>`;
   const nav = [
     ["Overview", "◫"],
     ["Orders", "▤"],
@@ -300,9 +327,10 @@ function adminPage() {
     ["Delivery cities", "⌖"],
     ["Promotions", "％"],
     ["Reviews", "☆"],
+    ["Social links", "↗"],
     ["Data & backup", "⇩"],
   ];
-  return `<main class="dashboard"><aside class="admin-sidebar"><div class="admin-logo">SECRET<span>✳</span>SCENTS<small>STORE MANAGER</small></div><div class="sidebar-label">WORKSPACE</div><nav aria-label="Admin navigation">${nav.map(([t, icon]) => `<button class="${state.tab === t ? "active" : ""}" data-action="tab" data-value="${t}"><span>${icon}</span>${t}${t === "Orders" && state.orders.filter((o) => o.status === "New").length ? `<b>${state.orders.filter((o) => o.status === "New").length}</b>` : ""}</button>`).join("")}</nav><div class="sidebar-bottom"><div><strong>Administrator</strong><small>${esc(state.admin.email)}</small></div><button data-action="logout">SIGN OUT ↗</button><button data-action="home">← VIEW STOREFRONT</button></div></aside><div class="admin-workspace"><header class="admin-topbar"><div><span>SECRET SCENTS</span><b> / ${esc(state.tab)}</b></div><div class="topbar-actions"><button class="outline-btn" data-action="backup">BACKUP ↓</button><button class="button black" data-action="xlsx">EXPORT XLSX ↓</button></div></header><div class="admin-main"><div class="admin-heading"><div><div class="eyebrow"><span class="dot"></span> STORE OVERVIEW</div><h1>${state.tab === "Overview" ? "Welcome <em>back.</em>" : esc(state.tab) + "."}</h1><p>Everything you need to manage your little corner of the world.</p></div><div class="admin-date">${esc(new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}</div></div>${content}</div></div></main>`;
+  return `<main class="dashboard"><aside class="admin-sidebar"><div class="admin-logo">SCENTCODE<small>STORE MANAGER</small></div><div class="sidebar-label">WORKSPACE</div><nav aria-label="Admin navigation">${nav.map(([t, icon]) => `<button class="${state.tab === t ? "active" : ""}" data-action="tab" data-value="${t}"><span>${icon}</span>${t}${t === "Orders" && state.orders.filter((o) => o.status === "New").length ? `<b>${state.orders.filter((o) => o.status === "New").length}</b>` : ""}</button>`).join("")}</nav><div class="sidebar-bottom"><div><strong>Administrator</strong><small>${esc(state.admin.email)}</small></div><button data-action="logout">SIGN OUT ↗</button><button data-action="home">← VIEW STOREFRONT</button></div></aside><div class="admin-workspace"><header class="admin-topbar"><div><span>SCENTCODE</span><b> / ${esc(state.tab)}</b></div><div class="topbar-actions"><button class="outline-btn" data-action="backup">BACKUP ↓</button><button class="button black" data-action="xlsx">EXPORT XLSX ↓</button></div></header><div class="admin-main"><div class="admin-heading"><div><div class="eyebrow"><span class="dot"></span> STORE OVERVIEW</div><h1>${state.tab === "Overview" ? "Welcome <em>back.</em>" : esc(state.tab) + "."}</h1><p>Everything you need to manage your little corner of the world.</p></div><div class="admin-date">${esc(new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}</div></div>${content}</div></div></main>`;
 }
 function renderModal() {
   let html = "";
@@ -314,10 +342,12 @@ function renderModal() {
     if (o) html = orderDetails(o);
   } else if (state.editing) {
     const p = state.editing;
-    html = `<div class="overlay" data-action="close-edit"><div class="edit-modal editor-wide"><div class="panel-heading"><h2>Edit <em>product.</em></h2><button class="icon" data-action="close-edit" aria-label="Close">×</button></div><div class="editor-layout"><form id="product-form"><div class="form-grid"><label>PRODUCT NAME<input name="name" value="${esc(p.name)}" required></label><label>PRICE (RS.)<input name="price" type="number" min="0" value="${esc(p.price)}" required></label><label>SCENT FAMILY LABEL<input name="family" value="${esc(p.family)}" placeholder="WOODY · WARM" required></label><label>CATEGORY<select name="type">${["Woody", "Floral", "Fresh", "Amber"].map((t) => `<option ${p.type === t ? "selected" : ""}>${t}</option>`).join("")}</select></label><label>NOTES<input name="notes" value="${esc(p.notes)}" required></label><label>DISPLAY BADGE<input name="tag" value="${esc(p.tag)}" placeholder="e.g. NEW"></label><label>PRODUCT TAGS <small>(comma separated)</small><input name="tags" value="${esc((p.tags || []).join(", "))}" placeholder="e.g. gift, floral, summer"></label></div><label>PRODUCT IMAGES OR GIFS <small>(up to 5 files; 1.5 MB each)</small><input type="file" id="product-image" accept="image/png,image/jpeg,image/gif,image/webp" multiple></label><div id="editor-gallery" class="editor-gallery"></div><button class="button black wide">SAVE PRODUCT ✓</button></form><aside id="live-preview" class="live-preview"></aside></div></div></div>`;
+    html = `<div class="overlay" data-action="close-edit"><div class="edit-modal editor-wide"><div class="panel-heading"><h2>Edit <em>product.</em></h2><button class="icon" data-action="close-edit" aria-label="Close">×</button></div><div class="editor-layout"><form id="product-form"><div class="form-grid"><label>PRODUCT NAME<input name="name" value="${esc(p.name)}" required></label><label>PRICE (RS.)<input name="price" type="number" min="0" value="${esc(p.price)}" required></label><label>SCENT FAMILY LABEL<input name="family" value="${esc(p.family)}" placeholder="WOODY · WARM" required></label><label>CATEGORY<select name="type">${["Woody", "Floral", "Fresh", "Amber"].map((t) => `<option ${p.type === t ? "selected" : ""}>${t}</option>`).join("")}</select></label><label>NOTES<input name="notes" value="${esc(p.notes)}" required></label><label>DISPLAY BADGE<input name="tag" value="${esc(p.tag)}" placeholder="e.g. NEW"></label><label>PRODUCT TAGS <small>(comma separated)</small><input name="tags" value="${esc((p.tags || []).join(", "))}" placeholder="e.g. gift, floral, summer"></label></div><label>DESCRIPTION <small>(optional, up to 2,000 characters)</small><textarea name="description" maxlength="2000" rows="4">${esc(p.description || "")}</textarea></label><label>PRODUCT IMAGES OR GIFS <small>(up to 5 files; 1.5 MB each)</small><input type="file" id="product-image" accept="image/png,image/jpeg,image/gif,image/webp" multiple></label><div id="editor-gallery" class="editor-gallery"></div><button class="button black wide">SAVE PRODUCT ✓</button></form><aside id="live-preview" class="live-preview"></aside></div></div></div>`;
   } else if (state.drawer) {
     let body;
-    if (!items().length)
+    if (state.cart.length && (state.productsLoading || state.productsError))
+      body = `<div class="empty-bag"><h3>Your bag is saved.</h3><p>${state.productsLoading ? "Loading your items…" : "We couldn't load your items. Please refresh and try again."}</p></div>`;
+    else if (!items().length)
       body = `<div class="empty-bag"><svg class="empty-bag-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M4 8h16l-1 13H5L4 8Z"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/></svg><h3>Your bag is waiting.</h3><p>Let’s find your signature scent.</p><button class="button black" data-action="shop-close">EXPLORE SCENTS →</button></div>`;
     else
       body = `<div class="cart-list">${items()
@@ -328,13 +358,14 @@ function renderModal() {
         .join(
           "",
         )}</div><div class="cart-footer"><div class="cart-total"><span>Subtotal</span><b>${money(total())}</b></div><p>Delivery is calculated at checkout. Cash on delivery available.</p><button class="button black wide" data-action="checkout">CHECKOUT →</button><button class="continue" data-action="close-bag">CONTINUE SHOPPING</button></div>`;
-    html = `<div class="overlay" data-action="close-bag"><aside class="drawer"><div class="drawer-head"><div><div class="eyebrow">A LITTLE SOMETHING FOR YOU</div><h2>Your bag <em>(${items().reduce((s, x) => s + x.qty, 0)})</em></h2></div><button class="icon" data-action="close-bag" aria-label="Close bag">×</button></div>${body}</aside></div>`;
+    html = `<div class="overlay" data-action="close-bag"><aside class="drawer"><div class="drawer-head"><div><div class="eyebrow">A LITTLE SOMETHING FOR YOU</div><h2>Your bag <em>(${state.cart.reduce((s, x) => s + x.qty, 0)})</em></h2></div><button class="icon" data-action="close-bag" aria-label="Close bag">×</button></div>${body}</aside></div>`;
   }
   $("#modal-area").innerHTML = html;
   if (state.editing && $("#editor-gallery")) editorGallery();
 }
 function changeQty(id, delta) {
   const entry = state.cart.find((x) => x.id === id);
+  if (entry && entry.qty + delta > 100) { notify("A maximum of 100 of each product can be ordered."); return; }
   if (entry) entry.qty += delta;
   else if (delta > 0) state.cart.push({ id, qty: delta });
   state.cart = state.cart.filter((x) => x.qty > 0);
@@ -352,7 +383,7 @@ function download(name, blob) {
 async function backup() {
   const data = await api("/api/admin/backup");
   download(
-    "secret-scents-backup.json",
+    "scentcode-backup.json",
     new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
   );
 }
@@ -479,7 +510,7 @@ function xlsx() {
         .join("") +
       "</sheetData></worksheet>";
   });
-  download("secret-scents-data.xlsx", zip(files));
+  download("scentcode-data.xlsx", zip(files));
 }
 function zip(files) {
   const enc = new TextEncoder(),
@@ -610,6 +641,10 @@ document.addEventListener("click", async (e) => {
     } else if (action === "close-order") {
       state.orderId = null;
       renderModal();
+    } else if (action === "copy-invoice") {
+      const o=state.orders.find(o=>o.id===state.orderId); if(o){await copyInvoice(invoiceText(o));notify('Invoice copied.');}
+    } else if (action === "download-invoice") {
+      const o=state.orders.find(o=>o.id===state.orderId); if(o)download('scentcode-invoice-'+o.id.replace(/[^A-Za-z0-9_-]/g,'')+'.txt',new Blob([invoiceText(o)],{type:'text/plain;charset=utf-8'}));
     } else if (action === "zoom") {
       state.zoom = true;
       renderModal();
@@ -641,6 +676,7 @@ document.addEventListener("click", async (e) => {
         name: "",
         family: "",
         notes: "",
+        description: "",
         price: 0,
         type: "Woody",
         tag: "",
@@ -681,6 +717,9 @@ document.addEventListener("click", async (e) => {
       }
     } else if (action === "backup") await backup();
     else if (action === "xlsx") xlsx();
+    else if (action === "edit-promo") {state.editingPromotion=state.promotions.find(p=>p.code===id);render()}
+    else if (action === "cancel-promo") {state.editingPromotion=null;render()}
+    else if (action === "delete-city") {if(confirm('Remove this delivery city? Existing orders will retain their delivery details.')){await api('/api/admin/delivery-cities/'+encodeURIComponent(id),{method:'DELETE',body:'{}'});state.cities=await api('/api/admin/delivery-cities');render();notify('City removed.')}}
     else if (action === "toggle-promo") {
       await api("/api/admin/promotions/" + encodeURIComponent(id), {
         method: "PATCH",
@@ -705,6 +744,7 @@ document.addEventListener("click", async (e) => {
         });
         state.adminReviews = await api("/api/admin/reviews");
         state.cities = await api("/api/admin/delivery-cities");
+        state.profile = await api("/api/store-profile");
         render();
       }
     } else if (action === "logout") {
@@ -793,6 +833,7 @@ document.addEventListener("change", async (e) => {
         state.promotions = await api("/api/admin/promotions");
         state.adminReviews = await api("/api/admin/reviews");
         state.cities = await api("/api/admin/delivery-cities");
+        state.profile = await api("/api/store-profile");
         render();
         notify("Backup restored.");
       }
@@ -827,17 +868,15 @@ document.addEventListener("submit", async (e) => {
       await refreshProducts();
       render();
     } else if (form.id === "promotion-form") {
-      const f = new FormData(form);
-      await api("/api/admin/promotions", {
-        method: "POST",
-        body: JSON.stringify({
-          code: f.get("code"),
-          percent: Number(f.get("percent")),
-        }),
-      });
-      state.promotions = await api("/api/admin/promotions");
-      render();
-      notify("Promotion created.");
+      const f=new FormData(form),code=String(f.get('code')).trim().toUpperCase(),toIso=v=>v?new Date(v).toISOString():null;
+      const payload={code,discount_type:f.get('discount_type'),discount_value:Number(f.get('discount_value')),starts_at:toIso(f.get('starts_at')),ends_at:toIso(f.get('ends_at')),min_subtotal:Number(f.get('min_subtotal')||0),max_discount:f.get('max_discount')?Number(f.get('max_discount')):null,usage_limit:f.get('usage_limit')?Number(f.get('usage_limit')):null};
+      const existing=!!state.editingPromotion;
+      await api('/api/admin/promotions'+(existing?'/'+encodeURIComponent(code):''),{method:existing?'PUT':'POST',body:JSON.stringify(payload)});
+      state.editingPromotion=null;state.promotions=await api('/api/admin/promotions');render();notify('Promotion saved.');
+    } else if (form.id === 'city-create') {
+      const f=new FormData(form);await api('/api/admin/delivery-cities',{method:'POST',body:JSON.stringify({name:f.get('name'),fee:Number(f.get('fee'))})});state.cities=await api('/api/admin/delivery-cities');render();notify('Delivery city added.');
+    } else if (form.id === 'social-form') {
+      const f=new FormData(form),profile=Object.fromEntries(Object.keys(socialLabels).map(k=>[k,String(f.get(k)||'').trim()]));await api('/api/admin/store-profile',{method:'PUT',body:JSON.stringify(profile)});state.profile=await api('/api/store-profile');render();notify('Social links saved.');
     } else if (form.id === "review-form") {
       const f = new FormData(form);
       await api(
@@ -876,6 +915,7 @@ document.addEventListener("submit", async (e) => {
           name: f.get("name"),
           family: f.get("family"),
           notes: f.get("notes"),
+          description: f.get("description"),
           price: Number(f.get("price")),
           type: f.get("type"),
           tag: f.get("tag"),
@@ -905,6 +945,12 @@ document.addEventListener("submit", async (e) => {
     if (button) button.disabled = false;
   }
 });
+window.addEventListener("storage", (event) => {
+  if (event.key !== "ss-cart" && event.key !== null) return;
+  state.cart = normalizeCart(load("ss-cart", []));
+  $("#bag-count").textContent = `(${state.cart.reduce((s, x) => s + x.qty, 0)})`;
+  if (state.drawer && !state.editing && !state.orderId && !state.zoom) renderModal();
+});
 window.addEventListener("hashchange", async () => {
   state.zoom = false;
   state.galleryIndex = 0;
@@ -919,6 +965,7 @@ window.addEventListener("hashchange", async () => {
 });
 (async () => {
   render();
+  try { state.profile = await api("/api/store-profile"); } catch {}
   try {
     await refreshProducts();
   } catch {
