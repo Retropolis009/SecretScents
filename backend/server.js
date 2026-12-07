@@ -3,7 +3,6 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import rateLimit from "express-rate-limit";
 import { Pool } from "pg";
-import { PGlite } from "@electric-sql/pglite";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import path from "node:path";
@@ -13,16 +12,10 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const frontend = path.resolve(root, "../frontend");
 const scrypt = promisify(crypto.scrypt);
 const port = Number(process.env.PORT || 5173);
-if (!process.env.DATABASE_URL && !process.env.PGLITE_DIR)
-  throw new Error(
-    "Set DATABASE_URL to a PostgreSQL connection string (or PGLITE_DIR for local development).",
-  );
-const db = process.env.DATABASE_URL
-  ? new Pool({ connectionString: process.env.DATABASE_URL })
-  : new PGlite(process.env.PGLITE_DIR);
+if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL must point to a PostgreSQL server.");
+const db = new Pool({ connectionString: process.env.DATABASE_URL });
 const query = (sql, args = []) => db.query(sql, args);
 async function transaction(fn) {
-  if (db instanceof PGlite) return db.transaction(fn);
   const client = await db.connect();
   try {
     await client.query("BEGIN");
@@ -36,94 +29,13 @@ async function transaction(fn) {
     client.release();
   }
 }
-const initial = [
-  [
-    "01",
-    "Santal",
-    "WOODY · WARM",
-    "Sandalwood, amber, musk",
-    2490,
-    "BESTSELLER",
-    "Woody",
-    "one",
-  ],
-  [
-    "02",
-    "Fleur",
-    "FLORAL · SOFT",
-    "Rose, peony, white musk",
-    2290,
-    "",
-    "Floral",
-    "two",
-  ],
-  [
-    "03",
-    "Noir",
-    "AMBER · DEEP",
-    "Oud, vanilla, amber",
-    2690,
-    "BESTSELLER",
-    "Amber",
-    "three",
-  ],
-  [
-    "04",
-    "Sol",
-    "FRESH · BRIGHT",
-    "Bergamot, neroli, cedar",
-    2290,
-    "NEW",
-    "Fresh",
-    "four",
-  ],
-  [
-    "05",
-    "Muse",
-    "FLORAL · MODERN",
-    "Jasmine, iris, soft musk",
-    2490,
-    "",
-    "Floral",
-    "five",
-  ],
-  [
-    "06",
-    "Oud",
-    "WOODY · RICH",
-    "Oud, saffron, sandalwood",
-    2890,
-    "",
-    "Woody",
-    "six",
-  ],
-  [
-    "07",
-    "Haze",
-    "FRESH · AIRY",
-    "Fig, vetiver, green tea",
-    2390,
-    "NEW",
-    "Fresh",
-    "seven",
-  ],
-  [
-    "08",
-    "Afterglow",
-    "AMBER · SOFT",
-    "Vanilla, tonka, amber",
-    2690,
-    "",
-    "Amber",
-    "eight",
-  ],
-];
 await query(
   `CREATE TABLE IF NOT EXISTS products (id text PRIMARY KEY, name text NOT NULL, family text NOT NULL, notes text NOT NULL, price integer NOT NULL CHECK(price >= 0), tag text NOT NULL DEFAULT '', tags jsonb NOT NULL DEFAULT '[]', type text NOT NULL, shade text NOT NULL DEFAULT 'one', image text NOT NULL DEFAULT '')`,
 );
 await query(
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS images jsonb NOT NULL DEFAULT '[]'`,
 );
+await query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT ''`);
 await query(
   `UPDATE products SET images=jsonb_build_array(image) WHERE image<>'' AND images='[]'::jsonb`,
 );
@@ -166,6 +78,20 @@ await query(
 await query(
   `CREATE TABLE IF NOT EXISTS promotions (code text PRIMARY KEY, percent integer NOT NULL CHECK(percent BETWEEN 1 AND 100), active boolean NOT NULL DEFAULT true)`,
 );
+await query(`ALTER TABLE promotions ALTER COLUMN percent DROP NOT NULL`);
+await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS discount_type text NOT NULL DEFAULT 'percent'`);
+await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS discount_value integer`);
+await query(`UPDATE promotions SET discount_value=percent WHERE discount_value IS NULL`);
+await query(`ALTER TABLE promotions ALTER COLUMN discount_value SET NOT NULL`);
+await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS starts_at timestamptz`);
+await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS ends_at timestamptz`);
+await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS min_subtotal integer NOT NULL DEFAULT 0`);
+await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS max_discount integer`);
+await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS usage_limit integer`);
+await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS used_count integer NOT NULL DEFAULT 0`);
+await query(`CREATE UNIQUE INDEX IF NOT EXISTS delivery_cities_name_ci ON delivery_cities(lower(name))`);
+await query(`CREATE TABLE IF NOT EXISTS store_profile (id integer PRIMARY KEY DEFAULT 1 CHECK (id=1), tiktok text NOT NULL DEFAULT '', instagram text NOT NULL DEFAULT '', facebook text NOT NULL DEFAULT '', whatsapp text NOT NULL DEFAULT '')`);
+await query(`INSERT INTO store_profile(id) VALUES(1) ON CONFLICT DO NOTHING`);
 await query(
   `CREATE TABLE IF NOT EXISTS reviews (id text PRIMARY KEY, product_id text NOT NULL REFERENCES products(id) ON DELETE CASCADE, name text NOT NULL, rating integer NOT NULL CHECK(rating BETWEEN 1 AND 5), body text NOT NULL, date timestamptz NOT NULL DEFAULT now())`,
 );
@@ -179,56 +105,7 @@ await query("DELETE FROM sessions WHERE expires_at <= now()");
 await query(
   `CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL)`,
 );
-await transaction(async (client) => {
-  const citySeed = await client.query(
-    "INSERT INTO settings(key,value) VALUES ('cities_seeded','1') ON CONFLICT DO NOTHING RETURNING key",
-  );
-  if (citySeed.rows.length)
-    for (const name of [
-      "Karachi",
-      "Lahore",
-      "Islamabad",
-      "Rawalpindi",
-      "Faisalabad",
-      "Multan",
-      "Peshawar",
-      "Quetta",
-      "Hyderabad",
-      "Sialkot",
-      "Gujranwala",
-      "Bahawalpur",
-    ])
-      await client.query(
-        "INSERT INTO delivery_cities(id,name,fee,active) VALUES($1,$2,$3,true) ON CONFLICT DO NOTHING",
-        [name.toLowerCase(), name, 250],
-      );
-  const promoSeed = await client.query(
-    "INSERT INTO settings(key,value) VALUES ('promotions_seeded','1') ON CONFLICT DO NOTHING RETURNING key",
-  );
-  if (promoSeed.rows.length && process.env.SEED_DEMO_PROMO === "true")
-    await client.query(
-      "INSERT INTO promotions(code,percent,active) VALUES ('WELCOME10',10,true) ON CONFLICT DO NOTHING",
-    );
-  const seeded = await client.query(
-    "INSERT INTO settings(key,value) VALUES ('seeded','1') ON CONFLICT DO NOTHING RETURNING key",
-  );
-  if (seeded.rows.length)
-    for (const [id, name, family, notes, price, tag, type, shade] of initial)
-      await client.query(
-        "INSERT INTO products(id,name,family,notes,price,tag,tags,type,shade) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-        [
-          id,
-          `No. ${id} — ${name}`,
-          family,
-          notes,
-          price,
-          tag,
-          JSON.stringify(tag ? [tag] : []),
-          type,
-          shade,
-        ],
-      );
-});
+// Business data is managed in PostgreSQL by the admin; no demo catalog, cities or codes are seeded.
 if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
   if (process.env.ADMIN_PASSWORD.length < 12)
     throw new Error("ADMIN_PASSWORD must contain at least 12 characters.");
@@ -381,6 +258,7 @@ function validProduct(p) {
     p.family.length <= 150 &&
     typeof p.notes === "string" &&
     p.notes.length <= 500 &&
+    (p.description === undefined || (typeof p.description === "string" && p.description.length <= 2000)) &&
     Number.isInteger(p.price) &&
     p.price >= 0 &&
     p.price <= 100000000 &&
@@ -413,10 +291,11 @@ function productValues(p) {
     p.shade || "one",
     images[0] || "",
     JSON.stringify(images),
+    p.description || "",
   ];
 }
 const insertProduct =
-  "INSERT INTO products(id,name,family,notes,price,tag,tags,type,shade,image,images) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)";
+  "INSERT INTO products(id,name,family,notes,price,tag,tags,type,shade,image,images,description) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)";
 app.get(
   "/api/products",
   asyncHandler(async (req, res) =>
@@ -451,7 +330,7 @@ app.put(
         .status(400)
         .json({ error: "Invalid product details or image." });
     const r = await query(
-      "UPDATE products SET name=$2,family=$3,notes=$4,price=$5,tag=$6,tags=$7,type=$8,shade=$9,image=$10,images=$11 WHERE id=$1 RETURNING id",
+      "UPDATE products SET name=$2,family=$3,notes=$4,price=$5,tag=$6,tags=$7,type=$8,shade=$9,image=$10,images=$11,description=$12 WHERE id=$1 RETURNING id",
       productValues(p),
     );
     if (!r.rows.length)
@@ -541,7 +420,15 @@ app.patch(
     res.json({ ok: true });
   }),
 );
-async function quote(client, items, code, cityId) {
+function validCity(name,fee){return typeof name==='string' && name.trim().length>0 && name.trim().length<=100 && /^[\p{L}\p{M} .'-]+$/u.test(name.trim()) && Number.isInteger(fee) && fee>=0 && fee<=1000000}
+app.post('/api/admin/delivery-cities',requireAdmin,asyncHandler(async(req,res)=>{const {name,fee}=req.body;if(!validCity(name,fee))throw fail('Enter a valid Pakistani city name and delivery charge.');const exists=await query('SELECT id FROM delivery_cities WHERE lower(name)=lower($1)',[name.trim()]);if(exists.rows.length)throw fail('This city already exists.');const id=crypto.randomUUID();try{await query('INSERT INTO delivery_cities(id,name,fee,active) VALUES($1,$2,$3,true)',[id,name.trim(),fee])}catch(e){if(e.code==='23505')throw fail('This city already exists.');throw e}res.status(201).json({id})}));
+app.delete('/api/admin/delivery-cities/:id',requireAdmin,asyncHandler(async(req,res)=>{const r=await query('DELETE FROM delivery_cities WHERE id=$1 RETURNING id',[req.params.id]);if(!r.rows.length)return res.status(404).json({error:'City not found.'});res.json({ok:true})}));
+const profileFields=['tiktok','instagram','facebook','whatsapp'];
+const hosts={tiktok:['tiktok.com'],instagram:['instagram.com'],facebook:['facebook.com','fb.com'],whatsapp:['chat.whatsapp.com']};
+function validProfile(p){return p && profileFields.every(k=>{if(typeof p[k]!=='string'||p[k].length>500)return false;if(!p[k])return true;try{const u=new URL(p[k]);return u.protocol==='https:'&&!u.username&&!u.password&&hosts[k].some(h=>u.hostname===h||u.hostname.endsWith('.'+h))}catch{return false}})}
+app.get('/api/store-profile',asyncHandler(async(req,res)=>res.json((await query('SELECT tiktok,instagram,facebook,whatsapp FROM store_profile WHERE id=1')).rows[0])));
+app.put('/api/admin/store-profile',requireAdmin,asyncHandler(async(req,res)=>{const p=Object.fromEntries(profileFields.map(k=>[k,typeof req.body[k]==='string'?req.body[k].trim():req.body[k]]));if(!validProfile(p))throw fail('Use valid HTTPS links for TikTok, Instagram, Facebook and a chat.whatsapp.com group.');await query('UPDATE store_profile SET tiktok=$1,instagram=$2,facebook=$3,whatsapp=$4 WHERE id=1',profileFields.map(k=>p[k]));res.json({ok:true})}));
+async function quote(client, items, code, cityId, forOrder = false) {
   if (!validItems(items)) throw fail("Please check your cart.");
   const cities = (
     await client.query(
@@ -570,12 +457,16 @@ async function quote(client, items, code, cityId) {
     if (!/^[A-Z0-9_-]{3,30}$/.test(promoCode))
       throw fail("Invalid promotion code.");
     const result = await client.query(
-      "SELECT percent FROM promotions WHERE code=$1 AND active=true",
+      `SELECT * FROM promotions WHERE code=$1 AND active=true AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at > now()) AND (usage_limit IS NULL OR used_count < usage_limit)${forOrder ? ' FOR UPDATE' : ''}`,
       [promoCode],
     );
-    if (!result.rows.length)
-      throw fail("This promotion code is invalid or inactive.");
-    discount = Math.round((subtotal * result.rows[0].percent) / 100);
+    if (!result.rows.length) throw fail("This promotion code is invalid, expired or unavailable.");
+    const promo=result.rows[0];
+    if(subtotal < promo.min_subtotal) throw fail(`This code requires a minimum subtotal of Rs. ${promo.min_subtotal}.`);
+    discount=promo.discount_type==='flat' ? promo.discount_value : Math.round(subtotal*promo.discount_value/100);
+    if(promo.max_discount!==null) discount=Math.min(discount,promo.max_discount);
+    discount=Math.min(subtotal,discount);
+
   }
   const deliveryFee = cities[0].fee;
   return {
@@ -633,12 +524,12 @@ app.post(
     )
       throw fail("Please check your contact and delivery details.");
     const result = await transaction(async (client) => {
-      const pricing = await quote(client, items, promoCode, cityId);
+      const pricing = await quote(client, items, promoCode, cityId, true);
       if (pricing.total !== expectedTotal)
         throw fail(
           "Your order total has changed. Please review your updated total.",
         );
-      const id = "SS-" + crypto.randomBytes(6).toString("hex").toUpperCase();
+      const id = "SC-" + crypto.randomBytes(6).toString("hex").toUpperCase();
       await client.query(
         "INSERT INTO orders(id,customer,email,phone,address,city,postal_code,order_note,payment_method,items,total,status,subtotal,discount,promo_code,delivery_fee) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
         [
@@ -660,44 +551,23 @@ app.post(
           pricing.deliveryFee,
         ],
       );
+      if(pricing.promoCode) await client.query('UPDATE promotions SET used_count=used_count+1 WHERE code=$1',[pricing.promoCode]);
       return { id, ...pricing };
     });
     res.status(201).json(result);
   }),
 );
-app.get(
-  "/api/admin/promotions",
-  requireAdmin,
-  asyncHandler(async (req, res) =>
-    res.json(
-      (await query("SELECT code,percent,active FROM promotions ORDER BY code"))
-        .rows,
-    ),
-  ),
-);
-app.post(
-  "/api/admin/promotions",
-  requireAdmin,
-  asyncHandler(async (req, res) => {
-    const code = normalizeCode(req.body.code),
-      percent = Number(req.body.percent);
-    if (
-      !/^[A-Z0-9_-]{3,30}$/.test(code) ||
-      !Number.isInteger(percent) ||
-      percent < 1 ||
-      percent > 100
-    )
-      throw fail(
-        "Use a 3–30 character code and a discount between 1 and 100%.",
-      );
-    const r = await query(
-      "INSERT INTO promotions(code,percent,active) VALUES($1,$2,true) ON CONFLICT DO NOTHING RETURNING code",
-      [code, percent],
-    );
-    if (!r.rows.length) throw fail("That promotion code already exists.");
-    res.status(201).json({ ok: true });
-  }),
-);
+function normalizePromotion(p){
+  const type=p.discount_type||'percent', value=Number(p.discount_value??p.percent), min=Number(p.min_subtotal??0);
+  const max=p.max_discount==null||p.max_discount===''?null:Number(p.max_discount), limit=p.usage_limit==null||p.usage_limit===''?null:Number(p.usage_limit);
+  const start=p.starts_at||null,end=p.ends_at||null;
+  if(!['percent','flat'].includes(type)||!Number.isInteger(value)||value<1||value>(type==='percent'?100:100000000)||!Number.isInteger(min)||min<0||min>100000000||(max!==null&&(!Number.isInteger(max)||max<1||max>100000000))||(limit!==null&&(!Number.isInteger(limit)||limit<1||limit>10000000))||(start!==null&&(typeof start!=='string'||Number.isNaN(Date.parse(start))))||(end!==null&&(typeof end!=='string'||Number.isNaN(Date.parse(end))))||(start&&end&&Date.parse(start)>=Date.parse(end))) throw fail('Check the discount, limits and start/end dates.');
+  return {type,value,min,max,limit,start,end};
+}
+function promoValues(code,p){const n=normalizePromotion(p);return [code,n.type==='percent'?n.value:null,n.type,n.value,n.start,n.end,n.min,n.max,n.limit]}
+app.get('/api/admin/promotions',requireAdmin,asyncHandler(async(req,res)=>res.json((await query('SELECT * FROM promotions ORDER BY code')).rows)));
+app.post('/api/admin/promotions',requireAdmin,asyncHandler(async(req,res)=>{const code=normalizeCode(req.body.code);if(!/^[A-Z0-9_-]{3,30}$/.test(code))throw fail('Use 3–30 letters, numbers, hyphens or underscores for the code.');const r=await query('INSERT INTO promotions(code,percent,discount_type,discount_value,starts_at,ends_at,min_subtotal,max_discount,usage_limit,active) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,true) ON CONFLICT DO NOTHING RETURNING code',promoValues(code,req.body));if(!r.rows.length)throw fail('That promotion code already exists.');res.status(201).json({ok:true})}));
+app.put('/api/admin/promotions/:code',requireAdmin,asyncHandler(async(req,res)=>{const code=normalizeCode(req.params.code);const r=await query('UPDATE promotions SET percent=$2,discount_type=$3,discount_value=$4,starts_at=$5,ends_at=$6,min_subtotal=$7,max_discount=$8,usage_limit=$9 WHERE code=$1 RETURNING code',promoValues(code,req.body));if(!r.rows.length)return res.status(404).json({error:'Promotion not found.'});res.json({ok:true})}));
 app.patch(
   "/api/admin/promotions/:code",
   requireAdmin,
@@ -828,7 +698,8 @@ app.get(
       promotions = (await query("SELECT * FROM promotions ORDER BY code")).rows,
       cities = (await query("SELECT * FROM delivery_cities ORDER BY name"))
         .rows;
-    res.json({ version: 4, products, orders, reviews, promotions, cities });
+    const profile=(await query('SELECT tiktok,instagram,facebook,whatsapp FROM store_profile WHERE id=1')).rows[0];
+    res.json({ version: 5, products, orders, reviews, promotions, cities, profile });
   }),
 );
 function validOrder(o) {
@@ -873,22 +744,12 @@ function validReview(r) {
     !Number.isNaN(Date.parse(r.date))
   );
 }
-function validPromotion(p) {
-  return (
-    p &&
-    typeof p.code === "string" &&
-    /^[A-Z0-9_-]{3,30}$/.test(p.code) &&
-    Number.isInteger(p.percent) &&
-    p.percent >= 1 &&
-    p.percent <= 100 &&
-    typeof p.active === "boolean"
-  );
-}
+function validPromotion(p) {try {if(!p||typeof p.code!=='string'||!/^[A-Z0-9_-]{3,30}$/.test(p.code)||typeof p.active!=='boolean'||!Number.isInteger(p.used_count??0)||(p.used_count??0)<0)return false;normalizePromotion(p);return true}catch{return false}}
 app.post(
   "/api/admin/restore",
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const { products, orders, reviews = [], promotions, cities } = req.body;
+    const { products, orders, reviews = [], promotions, cities, profile } = req.body;
     if (
       !Array.isArray(products) ||
       products.length > 1000 ||
@@ -904,6 +765,7 @@ app.post(
         (!Array.isArray(promotions) ||
           promotions.length > 1000 ||
           !promotions.every(validPromotion))) ||
+      (profile !== undefined && !validProfile(profile)) ||
       (cities !== undefined &&
         (!Array.isArray(cities) ||
           cities.length > 100 ||
@@ -953,21 +815,15 @@ app.post(
           [r.id, r.product_id, r.name, r.rating, r.body, r.date],
         );
       if (cities !== undefined) {
-        for (const c of cities) {
-          await client.query(
-            "UPDATE delivery_cities SET fee=$2,active=$3 WHERE id=$1",
-            [c.id, c.fee, c.active],
-          );
-        }
+        await client.query('DELETE FROM delivery_cities');
+        for (const c of cities) await client.query('INSERT INTO delivery_cities(id,name,fee,active) VALUES($1,$2,$3,$4)',[c.id,c.name,c.fee,c.active]);
       }
       if (promotions !== undefined) {
-        await client.query("DELETE FROM promotions");
-        for (const p of promotions)
-          await client.query(
-            "INSERT INTO promotions(code,percent,active) VALUES($1,$2,$3)",
-            [p.code, p.percent, p.active],
-          );
+        await client.query('DELETE FROM promotions');
+        for (const p of promotions) await client.query('INSERT INTO promotions(code,percent,discount_type,discount_value,starts_at,ends_at,min_subtotal,max_discount,usage_limit,active,used_count) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[...promoValues(p.code,p),p.active,p.used_count??0]);
       }
+      if(profile!==undefined)await client.query('UPDATE store_profile SET tiktok=$1,instagram=$2,facebook=$3,whatsapp=$4 WHERE id=1',profileFields.map(k=>profile[k]));
+
     });
     res.json({ ok: true });
   }),
@@ -999,5 +855,5 @@ app.use((err, req, res, next) => {
     });
 });
 app.listen(port, "0.0.0.0", () =>
-  console.log(`Secret Scents running on port ${port}`),
+  console.log(`Scentcode running on port ${port}`),
 );
