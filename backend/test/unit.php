@@ -10,6 +10,7 @@ $v=productValues($p); check($v[11]==='A scent','Description not included');
 check(rejects(fn()=>productValues(array_merge($p,['price'=>-1]))),'Invalid price accepted');
 check(rejects(fn()=>productValues(array_merge($p,['description'=>str_repeat('x',2001)]))),'Invalid description accepted');
 check(rejects(fn()=>productValues(array_merge($p,['images'=>['javascript:alert(1)']]))),'Invalid image accepted');
+check(sqlDate('2024-01-01T12:45:00+05:00') === '2024-01-01 07:45:00.000000', 'Timezone conversion failed');
 $percent=promotionValues('TEST',['percent'=>20]);check($percent[1]===20 && $percent[3]===20,'Legacy percentage invalid');
 $flat=promotionValues('FLAT',['discount_type'=>'flat','discount_value'=>500]);check($flat[1]===null && $flat[3]===500,'Flat discount invalid');
 check(rejects(fn()=>promotionValues('TEST',['discount_type'=>'percent','discount_value'=>101])),'Invalid discount accepted');

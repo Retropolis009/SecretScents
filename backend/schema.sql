@@ -1,37 +1,47 @@
-CREATE TABLE IF NOT EXISTS products (id text PRIMARY KEY, name text NOT NULL, family text NOT NULL, notes text NOT NULL, price integer NOT NULL CHECK(price >= 0), tag text NOT NULL DEFAULT '', tags jsonb NOT NULL DEFAULT '[]', type text NOT NULL, shade text NOT NULL DEFAULT 'one', image text NOT NULL DEFAULT '');
-ALTER TABLE products ADD COLUMN IF NOT EXISTS images jsonb NOT NULL DEFAULT '[]';
-ALTER TABLE products ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
-UPDATE products SET images=jsonb_build_array(image) WHERE image<>'' AND images='[]'::jsonb;
-CREATE TABLE IF NOT EXISTS orders (id text PRIMARY KEY, date timestamptz NOT NULL DEFAULT now(), customer text NOT NULL, email text NOT NULL, address text NOT NULL, items jsonb NOT NULL, total integer NOT NULL, status text NOT NULL DEFAULT 'New');
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS phone text NOT NULL DEFAULT '';
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS city text NOT NULL DEFAULT '';
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS postal_code text NOT NULL DEFAULT '';
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee integer NOT NULL DEFAULT 0;
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method text NOT NULL DEFAULT '';
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_note text NOT NULL DEFAULT '';
-CREATE TABLE IF NOT EXISTS delivery_cities (id text PRIMARY KEY, name text UNIQUE NOT NULL, fee integer NOT NULL CHECK(fee>=0), active boolean NOT NULL DEFAULT true);
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS subtotal integer NOT NULL DEFAULT 0;
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount integer NOT NULL DEFAULT 0;
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_code text NOT NULL DEFAULT '';
-UPDATE orders SET subtotal=total WHERE subtotal=0 AND total>0 AND discount=0;
-CREATE TABLE IF NOT EXISTS promotions (code text PRIMARY KEY, percent integer NOT NULL CHECK(percent BETWEEN 1 AND 100), active boolean NOT NULL DEFAULT true);
-ALTER TABLE promotions ALTER COLUMN percent DROP NOT NULL;
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS discount_type text NOT NULL DEFAULT 'percent';
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS discount_value integer;
-UPDATE promotions SET discount_value=percent WHERE discount_value IS NULL;
-ALTER TABLE promotions ALTER COLUMN discount_value SET NOT NULL;
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS starts_at timestamptz;
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS ends_at timestamptz;
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS min_subtotal integer NOT NULL DEFAULT 0;
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS max_discount integer;
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS usage_limit integer;
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS used_count integer NOT NULL DEFAULT 0;
-CREATE UNIQUE INDEX IF NOT EXISTS delivery_cities_name_ci ON delivery_cities(lower(name));
-CREATE TABLE IF NOT EXISTS store_profile (id integer PRIMARY KEY DEFAULT 1 CHECK (id=1), tiktok text NOT NULL DEFAULT '', instagram text NOT NULL DEFAULT '', facebook text NOT NULL DEFAULT '', whatsapp text NOT NULL DEFAULT '');
-INSERT INTO store_profile(id) VALUES(1) ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS reviews (id text PRIMARY KEY, product_id text NOT NULL REFERENCES products(id) ON DELETE CASCADE, name text NOT NULL, rating integer NOT NULL CHECK(rating BETWEEN 1 AND 5), body text NOT NULL, date timestamptz NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS admins (id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1), email text UNIQUE NOT NULL, password_hash text NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions (token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL);
-DELETE FROM sessions WHERE expires_at <= now();
-CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL);
-CREATE TABLE IF NOT EXISTS rate_limits (bucket text PRIMARY KEY, attempts integer NOT NULL, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS products (
+ id VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,
+ name VARCHAR(200) NOT NULL, family VARCHAR(150) NOT NULL, notes TEXT NOT NULL,
+ description TEXT NOT NULL, price INT NOT NULL CHECK (price >= 0), tag VARCHAR(100) NOT NULL DEFAULT '',
+ tags JSON NOT NULL, type VARCHAR(100) NOT NULL, shade VARCHAR(100) NOT NULL DEFAULT 'one',
+ image MEDIUMTEXT NOT NULL, images JSON NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS orders (
+ id VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,
+ date DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), customer TEXT NOT NULL, email TEXT NOT NULL,
+ address TEXT NOT NULL, items JSON NOT NULL, total INT NOT NULL, status VARCHAR(32) NOT NULL DEFAULT 'New',
+ phone TEXT NOT NULL, city TEXT NOT NULL, postal_code TEXT NOT NULL, delivery_fee INT NOT NULL DEFAULT 0,
+ payment_method TEXT NOT NULL, order_note TEXT NOT NULL, subtotal INT NOT NULL DEFAULT 0,
+ discount INT NOT NULL DEFAULT 0, promo_code VARCHAR(100) NOT NULL DEFAULT ''
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS delivery_cities (
+ id VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,
+ name VARCHAR(100) NOT NULL UNIQUE, fee INT NOT NULL CHECK (fee >= 0), active BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS promotions (
+ code VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ percent INT NULL CHECK (percent BETWEEN 1 AND 100), active BOOLEAN NOT NULL DEFAULT TRUE,
+ discount_type VARCHAR(16) NOT NULL DEFAULT 'percent', discount_value INT NOT NULL,
+ starts_at DATETIME(6) NULL, ends_at DATETIME(6) NULL, min_subtotal INT NOT NULL DEFAULT 0,
+ max_discount INT NULL, usage_limit INT NULL, used_count INT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS store_profile (
+ id INT PRIMARY KEY, tiktok TEXT NOT NULL, instagram TEXT NOT NULL, facebook TEXT NOT NULL, whatsapp TEXT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+INSERT INTO store_profile(id,tiktok,instagram,facebook,whatsapp) VALUES(1,'','','','') ON DUPLICATE KEY UPDATE id=id;
+CREATE TABLE IF NOT EXISTS reviews (
+ id VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,
+ product_id VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+ name VARCHAR(80) NOT NULL, rating INT NOT NULL CHECK (rating BETWEEN 1 AND 5), body TEXT NOT NULL,
+ date DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ CONSTRAINT reviews_product_fk FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+ INDEX reviews_product_date (product_id, date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS admins (
+ id INT PRIMARY KEY, email VARCHAR(254) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS sessions (
+ token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, expires_at DATETIME(6) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS rate_limits (
+ bucket CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, attempts INT NOT NULL, expires_at DATETIME(6) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

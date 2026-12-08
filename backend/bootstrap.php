@@ -20,13 +20,21 @@ function db(): PDO {
     if ($db) return $db;
     $url = getenv('DATABASE_URL');
     $parts = $url ? parse_url($url) : false;
-    if (!$parts || !in_array($parts['scheme'] ?? '', ['postgres', 'postgresql'], true) || empty($parts['host']) || empty($parts['path'])) throw new RuntimeException('Set DATABASE_URL to a PostgreSQL connection URL.');
-    if (!preg_match('/^[A-Za-z0-9._:-]+$/D', $parts['host']) || !preg_match('/^\/[A-Za-z0-9_.-]+$/D', $parts['path'])) throw new RuntimeException('Invalid PostgreSQL host or database name.');
-    parse_str($parts['query'] ?? '', $options);
-    $ssl = $options['sslmode'] ?? 'prefer';
-    if (!in_array($ssl, ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'], true)) throw new RuntimeException('Invalid PostgreSQL sslmode.');
-    $dsn = 'pgsql:host=' . $parts['host'] . ';port=' . (int)($parts['port'] ?? 5432) . ';dbname=' . ltrim($parts['path'], '/') . ';sslmode=' . $ssl;
-    $db = new PDO($dsn, rawurldecode($parts['user'] ?? ''), rawurldecode($parts['pass'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+    if (!$parts || ($parts['scheme'] ?? '') !== 'mysql' || empty($parts['host']) || empty($parts['path'])) throw new RuntimeException('Set DATABASE_URL to a MySQL connection URL.');
+    if (!preg_match('/^[A-Za-z0-9._:-]+$/D', $parts['host']) || !preg_match('/^\/[A-Za-z0-9_.-]+$/D', $parts['path'])) throw new RuntimeException('Invalid MySQL host or database name.');
+    if (!empty($parts['query']) || isset($parts['fragment'])) throw new RuntimeException('DATABASE_URL query parameters are not supported. Configure TLS via MYSQL_SSL_CA.');
+    $dsn = 'mysql:host=' . $parts['host'] . ';port=' . (int)($parts['port'] ?? 3306) . ';dbname=' . ltrim($parts['path'], '/') . ';charset=utf8mb4';
+    $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::MYSQL_ATTR_FOUND_ROWS => true];
+    $ca = getenv('MYSQL_SSL_CA');
+    if (getenv('MYSQL_SSL_REQUIRED') === '1' && !$ca) throw new RuntimeException('Set MYSQL_SSL_CA when MYSQL_SSL_REQUIRED=1.');
+    if ($ca) { $options[PDO::MYSQL_ATTR_SSL_CA] = $ca; $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = true; }
+    $db = new PDO($dsn, rawurldecode($parts['user'] ?? ''), rawurldecode($parts['pass'] ?? ''), $options);
+    $db->exec("SET time_zone = '+00:00'");
+    $db->exec("SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION'");
+    if (getenv('MYSQL_SSL_REQUIRED') === '1') {
+        $cipher = $db->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch();
+        if (!$cipher || empty($cipher['Value'])) { $db = null; throw new RuntimeException('MySQL TLS connection required.'); }
+    }
     return $db;
 }
 function sql(string $query, array $values = []): PDOStatement {
@@ -42,7 +50,12 @@ function transaction(callable $fn) {
     catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
 }
 function encode($v): string { return json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR); }
+function sqlDate(?string $value): ?string {
+    if ($value === null) return null;
+    return (new DateTimeImmutable($value, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
+}
 function decodeRow(array $r): array {
+    foreach (['date','starts_at','ends_at'] as $k) if (isset($r[$k])) $r[$k] = (new DateTimeImmutable($r[$k], new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');
     foreach (['images','tags','items','latest_review'] as $k) if (array_key_exists($k, $r) && is_string($r[$k])) $r[$k] = json_decode($r[$k], true);
     foreach (['price','total','subtotal','discount','delivery_fee','fee','percent','discount_value','min_subtotal','max_discount','usage_limit','used_count','rating','review_count'] as $k) if (isset($r[$k])) $r[$k] = (int)$r[$k];
     if (isset($r['review_average'])) $r['review_average'] = (float)$r['review_average'];

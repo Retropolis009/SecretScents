@@ -21,7 +21,7 @@ function insertProduct(array $p): void { sql('INSERT INTO products(id,name,famil
 function promotionValues(string $code, array $p): array {
     $type = $p['discount_type'] ?? 'percent'; $value = $p['discount_value'] ?? $p['percent'] ?? null; $min = $p['min_subtotal'] ?? 0; $max = $p['max_discount'] ?? null; $limit = $p['usage_limit'] ?? null; $start = $p['starts_at'] ?? null; $end = $p['ends_at'] ?? null;
     if (!in_array($type,['percent','flat'],true) || !integer($value,1,$type === 'percent' ? 100 : 100000000) || !integer($min,0,100000000) || ($max !== null && !integer($max,1,100000000)) || ($limit !== null && !integer($limit,1,10000000)) || ($start !== null && (!is_string($start) || strtotime($start) === false)) || ($end !== null && (!is_string($end) || strtotime($end) === false)) || ($start && $end && strtotime($start)>=strtotime($end))) fail('Check the discount, limits and start/end dates.');
-    return [$code,$type === 'percent' ? $value : null,$type,$value,$start,$end,$min,$max,$limit];
+    return [$code,$type === 'percent' ? $value : null,$type,$value,sqlDate($start),sqlDate($end),$min,$max,$limit];
 }
 function code($v): string { return strtoupper(trim(is_string($v) ? $v : '')); }
 function validProfile($p): bool {
@@ -63,7 +63,8 @@ function quote($items, $promoCode, $cityId, bool $lock = false): array {
 function checkRate(string $kind, int $limit): void {
     $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
     $bucket=hash('sha256',$kind.'|'.$ip);
-    $r=row("INSERT INTO rate_limits(bucket,attempts,expires_at) VALUES(?,1,now()+interval '15 minutes') ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN rate_limits.expires_at<=now() THEN 1 ELSE rate_limits.attempts+1 END, expires_at=CASE WHEN rate_limits.expires_at<=now() THEN now()+interval '15 minutes' ELSE rate_limits.expires_at END RETURNING attempts",[$bucket]);
+    sql("INSERT INTO rate_limits(bucket,attempts,expires_at) VALUES(?,1,UTC_TIMESTAMP(6)+INTERVAL 15 MINUTE) ON DUPLICATE KEY UPDATE attempts=IF(expires_at<=UTC_TIMESTAMP(6),1,attempts+1), expires_at=IF(expires_at<=UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)+INTERVAL 15 MINUTE,expires_at)",[$bucket]);
+    $r = row('SELECT attempts FROM rate_limits WHERE bucket=?', [$bucket]);
     if ((int)$r['attempts']>$limit) fail('Too many requests. Please try again later.',429);
     if (random_int(1,1000) === 1) sql('DELETE FROM rate_limits WHERE expires_at < now()');
 }
@@ -100,8 +101,8 @@ function restore(array $data): void {
     transaction(function () use ($products,$orders,$reviews,$cities,$promotions,$profile) {
         sql('DELETE FROM products'); sql('DELETE FROM orders');
         foreach ($products as $p) insertProduct($p);
-        foreach ($orders as $o) sql('INSERT INTO orders(id,date,customer,email,address,items,total,status,subtotal,discount,promo_code,phone,city,postal_code,delivery_fee,payment_method,order_note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$o['id'],$o['date'],$o['customer'],$o['email'],$o['address'],encode($o['items']),$o['total'],$o['status'],$o['subtotal'] ?? $o['total'],$o['discount'] ?? 0,$o['promo_code'] ?? '',$o['phone'] ?? '',$o['city'] ?? '',$o['postal_code'] ?? '',$o['delivery_fee'] ?? 0,$o['payment_method'] ?? '',$o['order_note'] ?? '']);
-        foreach ($reviews as $r) sql('INSERT INTO reviews(id,product_id,name,rating,body,date) VALUES(?,?,?,?,?,?)',[$r['id'],$r['product_id'],$r['name'],$r['rating'],$r['body'],$r['date']]);
+        foreach ($orders as $o) sql('INSERT INTO orders(id,date,customer,email,address,items,total,status,subtotal,discount,promo_code,phone,city,postal_code,delivery_fee,payment_method,order_note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$o['id'],sqlDate($o['date']),$o['customer'],$o['email'],$o['address'],encode($o['items']),$o['total'],$o['status'],$o['subtotal'] ?? $o['total'],$o['discount'] ?? 0,$o['promo_code'] ?? '',$o['phone'] ?? '',$o['city'] ?? '',$o['postal_code'] ?? '',$o['delivery_fee'] ?? 0,$o['payment_method'] ?? '',$o['order_note'] ?? '']);
+        foreach ($reviews as $r) sql('INSERT INTO reviews(id,product_id,name,rating,body,date) VALUES(?,?,?,?,?,?)',[$r['id'],$r['product_id'],$r['name'],$r['rating'],$r['body'],sqlDate($r['date'])]);
         if ($cities !== null) { sql('DELETE FROM delivery_cities'); foreach ($cities as $c) sql('INSERT INTO delivery_cities(id,name,fee,active) VALUES(?,?,?,?)',[$c['id'],$c['name'],$c['fee'],$c['active']]); }
         if ($promotions !== null) { sql('DELETE FROM promotions'); foreach ($promotions as $p) sql('INSERT INTO promotions(code,percent,discount_type,discount_value,starts_at,ends_at,min_subtotal,max_discount,usage_limit,active,used_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)',array_merge(promotionValues($p['code'],$p),[$p['active'],$p['used_count'] ?? 0])); }
         if ($profile !== null) saveProfile($profile);

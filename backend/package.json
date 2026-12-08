@@ -8,7 +8,7 @@
     "test": "node --test"
   },
   "devDependencies": {
-    "embedded-postgres": "^17.12.0-beta.19",
-    "jsdom": "^26.1.0"
+    "jsdom": "^26.1.0",
+    "mysql2": "^3.26.1"
   }
 }

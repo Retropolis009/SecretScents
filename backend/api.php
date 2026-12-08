@@ -25,16 +25,16 @@ try {
         $a=row('SELECT email,password_hash FROM admins WHERE email=?',[$email]);
         if (!$a || !verifyAdminPassword($password,$a['password_hash'])) fail('Invalid email or password.',401);
         if (passwordNeedsUpgrade($a['password_hash'])) sql('UPDATE admins SET password_hash=? WHERE email=? AND password_hash=?',[passwordForStorage($password),$email,$a['password_hash']]);
-        $token=bin2hex(random_bytes(32)); sql("INSERT INTO sessions(token_hash,expires_at) VALUES(?,now()+interval '12 hours')",[hash('sha256',$token)]);
+        $token=bin2hex(random_bytes(32)); sql("INSERT INTO sessions(token_hash,expires_at) VALUES(?,UTC_TIMESTAMP(6)+INTERVAL 12 HOUR)",[hash('sha256',$token)]);
         setcookie('ss_session',$token,['expires'=>time()+43200,'path'=>'/','secure'=>getenv('APP_ENV') === 'production','httponly'=>true,'samesite'=>'Strict']); respond(['email'=>$email]);
     }
     if ($path === '/api/admin/session' && $method === 'GET') { $a=row('SELECT email FROM admins WHERE id=1'); respond(['email'=>$a['email']]); }
     if ($path === '/api/admin/logout' && $method === 'POST') { sql('DELETE FROM sessions WHERE token_hash=?',[$sessionHash]); setcookie('ss_session','',['expires'=>time()-3600,'path'=>'/','secure'=>getenv('APP_ENV') === 'production','httponly'=>true,'samesite'=>'Strict']); respond(['ok'=>true]); }
-    if ($path === '/api/products' && $method === 'GET') respond(decodedRows("SELECT p.*, (SELECT count(*)::int FROM reviews r WHERE r.product_id=p.id) AS review_count, (SELECT COALESCE(ROUND(AVG(r.rating)::numeric,1),0)::float FROM reviews r WHERE r.product_id=p.id) AS review_average, (SELECT jsonb_build_object('name',r.name,'body',r.body,'rating',r.rating) FROM reviews r WHERE r.product_id=p.id ORDER BY r.date DESC LIMIT 1) AS latest_review FROM products p ORDER BY p.id"));
+    if ($path === '/api/products' && $method === 'GET') respond(decodedRows("SELECT p.*, (SELECT count(*) FROM reviews r WHERE r.product_id=p.id) AS review_count, (SELECT COALESCE(ROUND(AVG(r.rating),1),0) FROM reviews r WHERE r.product_id=p.id) AS review_average, (SELECT JSON_OBJECT('name',r.name,'body',r.body,'rating',r.rating) FROM reviews r WHERE r.product_id=p.id ORDER BY r.date DESC LIMIT 1) AS latest_review FROM products p ORDER BY p.id"));
     if ($path === '/api/admin/products' && $method === 'POST') { insertProduct($body); respond(['ok'=>true],201); }
     if (preg_match('~^/api/admin/products/([^/]+)$~',$path,$m)) {
         $id=rawurldecode($m[1]);
-        if ($method === 'PUT') { $body['id']=$id; $v=productValues($body); $id=array_shift($v); $v[]=$id; if (!row('UPDATE products SET name=?,family=?,notes=?,price=?,tag=?,tags=?,type=?,shade=?,image=?,images=?,description=? WHERE id=? RETURNING id',$v)) fail('Product not found.',404); respond(['ok'=>true]); }
+        if ($method === 'PUT') { $body['id']=$id; $v=productValues($body); $id=array_shift($v); $v[]=$id; if (sql('UPDATE products SET name=?,family=?,notes=?,price=?,tag=?,tags=?,type=?,shade=?,image=?,images=?,description=? WHERE id=?',$v)->rowCount() === 0) fail('Product not found.',404); respond(['ok'=>true]); }
         if ($method === 'DELETE') { sql('DELETE FROM products WHERE id=?',[$id]); respond(['ok'=>true]); }
     }
     if ($path === '/api/delivery-cities' && $method === 'GET') respond(decodedRows('SELECT id,name,fee FROM delivery_cities WHERE active=true ORDER BY name'));
@@ -42,21 +42,21 @@ try {
     if ($path === '/api/admin/delivery-cities' && $method === 'POST') {
         $name=$body['name'] ?? null; $fee=$body['fee'] ?? null;
         if (!text($name,100,true) || !preg_match("/^[\\p{L}\\p{M} .'-]+$/u",trim($name)) || !integer($fee,0,1000000)) fail('Enter a valid Pakistani city name and delivery charge.');
-        $id=uuid(); try { sql('INSERT INTO delivery_cities(id,name,fee,active) VALUES(?,?,?,true)',[$id,trim($name),$fee]); } catch (PDOException $e) { if ($e->getCode()==='23505') fail('This city already exists.'); throw $e; } respond(['id'=>$id],201);
+        $id=uuid(); try { sql('INSERT INTO delivery_cities(id,name,fee,active) VALUES(?,?,?,true)',[$id,trim($name),$fee]); } catch (PDOException $e) { if (($e->errorInfo[1] ?? null) === 1062) fail('This city already exists.'); throw $e; } respond(['id'=>$id],201);
     }
     if (preg_match('~^/api/admin/delivery-cities/([^/]+)$~',$path,$m)) {
         $id=rawurldecode($m[1]);
-        if ($method === 'PATCH') { if (!integer($body['fee'] ?? null,0,1000000) || !is_bool($body['active'] ?? null)) fail('Enter a valid delivery charge and status.'); if (!row('UPDATE delivery_cities SET fee=?,active=? WHERE id=? RETURNING id',[$body['fee'],$body['active'],$id])) fail('City not found.',404); respond(['ok'=>true]); }
-        if ($method === 'DELETE') { if (!row('DELETE FROM delivery_cities WHERE id=? RETURNING id',[$id])) fail('City not found.',404); respond(['ok'=>true]); }
+        if ($method === 'PATCH') { if (!integer($body['fee'] ?? null,0,1000000) || !is_bool($body['active'] ?? null)) fail('Enter a valid delivery charge and status.'); if (sql('UPDATE delivery_cities SET fee=?,active=? WHERE id=?',[$body['fee'],$body['active'],$id])->rowCount() === 0) fail('City not found.',404); respond(['ok'=>true]); }
+        if ($method === 'DELETE') { if (sql('DELETE FROM delivery_cities WHERE id=?',[$id])->rowCount() === 0) fail('City not found.',404); respond(['ok'=>true]); }
     }
     if ($path === '/api/store-profile' && $method === 'GET') respond(row('SELECT tiktok,instagram,facebook,whatsapp FROM store_profile WHERE id=1'));
     if ($path === '/api/admin/store-profile' && $method === 'PUT') { foreach (['tiktok','instagram','facebook','whatsapp'] as $key) if (isset($body[$key]) && is_string($body[$key])) $body[$key]=trim($body[$key]); if (!validProfile($body)) fail('Use valid HTTPS links for TikTok, Instagram, Facebook and a chat.whatsapp.com group.'); saveProfile($body); respond(['ok'=>true]); }
     if ($path === '/api/admin/promotions' && $method === 'GET') respond(decodedRows('SELECT * FROM promotions ORDER BY code'));
-    if ($path === '/api/admin/promotions' && $method === 'POST') { $code=code($body['code'] ?? ''); if (!preg_match('/^[A-Z0-9_-]{3,30}$/D',$code)) fail('Use 3–30 letters, numbers, hyphens or underscores for the code.'); if (!row('INSERT INTO promotions(code,percent,discount_type,discount_value,starts_at,ends_at,min_subtotal,max_discount,usage_limit,active) VALUES(?,?,?,?,?,?,?,?,?,true) ON CONFLICT DO NOTHING RETURNING code',promotionValues($code,$body))) fail('That promotion code already exists.'); respond(['ok'=>true],201); }
+    if ($path === '/api/admin/promotions' && $method === 'POST') { $code=code($body['code'] ?? ''); if (!preg_match('/^[A-Z0-9_-]{3,30}$/D',$code)) fail('Use 3–30 letters, numbers, hyphens or underscores for the code.'); try { sql('INSERT INTO promotions(code,percent,discount_type,discount_value,starts_at,ends_at,min_subtotal,max_discount,usage_limit,active) VALUES(?,?,?,?,?,?,?,?,?,true)',promotionValues($code,$body)); } catch (PDOException $e) { if (($e->errorInfo[1] ?? null) === 1062) fail('That promotion code already exists.'); throw $e; } respond(['ok'=>true],201); }
     if (preg_match('~^/api/admin/promotions/([^/]+)$~',$path,$m)) {
         $code=code(rawurldecode($m[1]));
-        if ($method === 'PUT') { $v=promotionValues($code,$body); array_shift($v); $v[]=$code; if (!row('UPDATE promotions SET percent=?,discount_type=?,discount_value=?,starts_at=?,ends_at=?,min_subtotal=?,max_discount=?,usage_limit=? WHERE code=? RETURNING code',$v)) fail('Promotion not found.',404); respond(['ok'=>true]); }
-        if ($method === 'PATCH') { if (!is_bool($body['active'] ?? null)) fail('Invalid promotion status.'); if (!row('UPDATE promotions SET active=? WHERE code=? RETURNING code',[$body['active'],$code])) fail('Promotion not found.',404); respond(['ok'=>true]); }
+        if ($method === 'PUT') { $v=promotionValues($code,$body); array_shift($v); $v[]=$code; if (sql('UPDATE promotions SET percent=?,discount_type=?,discount_value=?,starts_at=?,ends_at=?,min_subtotal=?,max_discount=?,usage_limit=? WHERE code=?',$v)->rowCount() === 0) fail('Promotion not found.',404); respond(['ok'=>true]); }
+        if ($method === 'PATCH') { if (!is_bool($body['active'] ?? null)) fail('Invalid promotion status.'); if (sql('UPDATE promotions SET active=? WHERE code=?',[$body['active'],$code])->rowCount() === 0) fail('Promotion not found.',404); respond(['ok'=>true]); }
         if ($method === 'DELETE') { sql('DELETE FROM promotions WHERE code=?',[$code]); respond(['ok'=>true]); }
     }
     if ($path === '/api/checkout/quote' && $method === 'POST') { checkRate('public',60); respond(quote($body['items'] ?? null,$body['promoCode'] ?? '',$body['cityId'] ?? null)); }
@@ -80,9 +80,9 @@ try {
     if ($path === '/api/admin/reviews' && $method === 'GET') respond(decodedRows('SELECT reviews.*,products.name AS product_name FROM reviews JOIN products ON products.id=reviews.product_id ORDER BY reviews.date DESC LIMIT 500'));
     if (preg_match('~^/api/admin/reviews/([^/]+)$~',$path,$m) && $method === 'DELETE') { sql('DELETE FROM reviews WHERE id=?',[rawurldecode($m[1])]); respond(['ok'=>true]); }
     if ($path === '/api/admin/orders' && $method === 'GET') respond(decodedRows('SELECT * FROM orders ORDER BY date DESC'));
-    if (preg_match('~^/api/admin/orders/([^/]+)$~',$path,$m) && $method === 'PATCH') { if (!in_array($body['status'] ?? null,['New','Processing','Fulfilled','Cancelled'],true)) fail('Invalid status.'); if (!row('UPDATE orders SET status=? WHERE id=? RETURNING id',[$body['status'],rawurldecode($m[1])])) fail('Order not found.',404); respond(['ok'=>true]); }
+    if (preg_match('~^/api/admin/orders/([^/]+)$~',$path,$m) && $method === 'PATCH') { if (!in_array($body['status'] ?? null,['New','Processing','Fulfilled','Cancelled'],true)) fail('Invalid status.'); if (sql('UPDATE orders SET status=? WHERE id=?',[$body['status'],rawurldecode($m[1])])->rowCount() === 0) fail('Order not found.',404); respond(['ok'=>true]); }
     if ($path === '/api/admin/backup' && $method === 'GET') respond(['version'=>5,'products'=>decodedRows('SELECT * FROM products ORDER BY id'),'orders'=>decodedRows('SELECT * FROM orders ORDER BY date DESC'),'reviews'=>decodedRows('SELECT * FROM reviews ORDER BY date DESC'),'promotions'=>decodedRows('SELECT * FROM promotions ORDER BY code'),'cities'=>decodedRows('SELECT * FROM delivery_cities ORDER BY name'),'profile'=>row('SELECT tiktok,instagram,facebook,whatsapp FROM store_profile WHERE id=1')]);
-    if ($path === '/api/admin/restore' && $method === 'POST') { restore($body); respond(['ok'=>true]); }
+    if ($path === '/api/admin/restore' && $method === 'POST') { try { restore($body); } catch (PDOException $e) { if (in_array($e->errorInfo[1] ?? null, [1062, 1264, 1406, 1451, 1452, 3819], true)) fail('Invalid backup.'); throw $e; } respond(['ok'=>true]); }
     fail('Not found.',404);
 } catch (HttpError $e) { respond(['error'=>$e->getMessage()],$e->status); }
 catch (Throwable $e) { error_log((string)$e); respond(['error'=>'Server error. Please try again.'],500); }
