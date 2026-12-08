@@ -2241,3 +2241,11 @@ body.admin-mode > footer {
   overflow: hidden;
 }
 .detail-description { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Checkout settings retain line breaks while rendering plain text only. */
+.checkout-copy { white-space: pre-line; overflow-wrap: anywhere; }
+.checkout-settings-form { display: grid; gap: 18px; margin-top: 24px; }
+.checkout-settings-form label { font-size: 10px; letter-spacing: 1px; font-weight: 700; }
+.checkout-settings-form textarea { display: block; width: 100%; margin-top: 8px; padding: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; letter-spacing: normal; resize: vertical; }
+.checkout-settings-form .transfer-toggle { display: flex; gap: 10px; align-items: center; font-size: 13px; letter-spacing: normal; }
+.checkout-settings-form button { justify-self: start; }

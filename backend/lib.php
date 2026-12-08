@@ -85,9 +85,35 @@ function adminHash(): string {
     return $hash;
 }
 function saveProfile(array $p): void { sql('UPDATE store_profile SET tiktok=?,instagram=?,facebook=?,whatsapp=? WHERE id=1',[$p['tiktok'],$p['instagram'],$p['facebook'],$p['whatsapp']]); }
+function validCheckoutSettings($settings): bool {
+    return is_array($settings) && text($settings['checkout_message'] ?? null, 2000)
+        && text($settings['success_message'] ?? null, 2000)
+        && is_bool($settings['transfer_enabled'] ?? null)
+        && text($settings['transfer_instructions'] ?? null, 4000)
+        && (!$settings['transfer_enabled'] || trim($settings['transfer_instructions']) !== '');
+}
+function checkoutSettings(bool $lock = false): array {
+    $settings = row('SELECT checkout_message,success_message,transfer_enabled,transfer_instructions FROM checkout_settings WHERE id=1' . ($lock ? ' FOR UPDATE' : ''));
+    if (!$settings) throw new RuntimeException('Checkout settings are missing; run the database migration.');
+    $settings['transfer_enabled'] = (bool)$settings['transfer_enabled'];
+    return $settings;
+}
+function publicCheckoutSettings(array $settings): array {
+    return [
+        'checkout_message' => $settings['checkout_message'],
+        'transfer_enabled' => $settings['transfer_enabled'],
+        'transfer_instructions' => $settings['transfer_enabled'] ? $settings['transfer_instructions'] : '',
+        'transfer_version' => $settings['transfer_enabled'] ? hash('sha256', $settings['transfer_instructions']) : '',
+    ];
+}
+function saveCheckoutSettings(array $settings): void {
+    sql('UPDATE checkout_settings SET checkout_message=?,success_message=?,transfer_enabled=?,transfer_instructions=? WHERE id=1', [
+        $settings['checkout_message'], $settings['success_message'], $settings['transfer_enabled'], $settings['transfer_instructions']
+    ]);
+}
 function restore(array $data): void {
-    $products=$data['products'] ?? null; $orders=$data['orders'] ?? null; $reviews=$data['reviews'] ?? []; $cities=$data['cities'] ?? null; $promotions=$data['promotions'] ?? null; $profile=$data['profile'] ?? null;
-    if (!is_array($products) || count($products)>1000 || !is_array($orders) || count($orders)>10000 || !is_array($reviews) || count($reviews)>10000 || ($cities !== null && (!is_array($cities) || count($cities)>100)) || ($promotions !== null && (!is_array($promotions) || count($promotions)>1000)) || ($profile !== null && !validProfile($profile))) fail('Invalid backup.');
+    $products=$data['products'] ?? null; $orders=$data['orders'] ?? null; $reviews=$data['reviews'] ?? []; $cities=$data['cities'] ?? null; $promotions=$data['promotions'] ?? null; $profile=$data['profile'] ?? null; $checkout=$data['checkout_settings'] ?? null;
+    if (!is_array($products) || count($products)>1000 || !is_array($orders) || count($orders)>10000 || !is_array($reviews) || count($reviews)>10000 || ($cities !== null && (!is_array($cities) || count($cities)>100)) || ($promotions !== null && (!is_array($promotions) || count($promotions)>1000)) || ($profile !== null && !validProfile($profile)) || ($checkout !== null && !validCheckoutSettings($checkout))) fail('Invalid backup.');
     $ids=[];
     foreach ($products as $p) { if (!is_array($p)) fail('Invalid backup.'); productValues($p); if (isset($ids[$p['id']])) fail('Invalid backup.'); $ids[$p['id']]=true; }
     foreach ($orders as $o) {
@@ -98,7 +124,7 @@ function restore(array $data): void {
     foreach ($reviews as $r) if (!is_array($r) || !text($r['id'] ?? null,100,true) || !isset($ids[$r['product_id'] ?? '']) || !text($r['name'] ?? null,80) || !integer($r['rating'] ?? null,1,5) || !text($r['body'] ?? null,1000) || !text($r['date'] ?? null,100,true) || strtotime($r['date'])===false) fail('Invalid backup.');
     if ($cities !== null) foreach ($cities as $c) if (!is_array($c) || !text($c['id'] ?? null,100,true) || !text($c['name'] ?? null,100,true) || !integer($c['fee'] ?? null,0,1000000) || !is_bool($c['active'] ?? null)) fail('Invalid backup.');
     if ($promotions !== null) foreach ($promotions as $p) { if (!is_array($p) || !is_string($p['code'] ?? null) || !preg_match('/^[A-Z0-9_-]{3,30}$/D',$p['code']) || !is_bool($p['active'] ?? null) || !integer($p['used_count'] ?? 0,0,2147483647)) fail('Invalid backup.'); promotionValues($p['code'],$p); }
-    transaction(function () use ($products,$orders,$reviews,$cities,$promotions,$profile) {
+    transaction(function () use ($products,$orders,$reviews,$cities,$promotions,$profile,$checkout) {
         sql('DELETE FROM products'); sql('DELETE FROM orders');
         foreach ($products as $p) insertProduct($p);
         foreach ($orders as $o) sql('INSERT INTO orders(id,date,customer,email,address,items,total,status,subtotal,discount,promo_code,phone,city,postal_code,delivery_fee,payment_method,order_note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$o['id'],sqlDate($o['date']),$o['customer'],$o['email'],$o['address'],encode($o['items']),$o['total'],$o['status'],$o['subtotal'] ?? $o['total'],$o['discount'] ?? 0,$o['promo_code'] ?? '',$o['phone'] ?? '',$o['city'] ?? '',$o['postal_code'] ?? '',$o['delivery_fee'] ?? 0,$o['payment_method'] ?? '',$o['order_note'] ?? '']);
@@ -106,5 +132,6 @@ function restore(array $data): void {
         if ($cities !== null) { sql('DELETE FROM delivery_cities'); foreach ($cities as $c) sql('INSERT INTO delivery_cities(id,name,fee,active) VALUES(?,?,?,?)',[$c['id'],$c['name'],$c['fee'],$c['active']]); }
         if ($promotions !== null) { sql('DELETE FROM promotions'); foreach ($promotions as $p) sql('INSERT INTO promotions(code,percent,discount_type,discount_value,starts_at,ends_at,min_subtotal,max_discount,usage_limit,active,used_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)',array_merge(promotionValues($p['code'],$p),[$p['active'],$p['used_count'] ?? 0])); }
         if ($profile !== null) saveProfile($profile);
+        if ($checkout !== null) saveCheckoutSettings($checkout);
     });
 }

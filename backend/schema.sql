@@ -45,3 +45,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS rate_limits (
  bucket CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, attempts INT NOT NULL, expires_at DATETIME(6) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS checkout_settings (
+ id INT PRIMARY KEY, checkout_message TEXT NOT NULL, success_message TEXT NOT NULL,
+ transfer_enabled BOOLEAN NOT NULL DEFAULT FALSE, transfer_instructions TEXT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+INSERT INTO checkout_settings(id,checkout_message,success_message,transfer_enabled,transfer_instructions)
+VALUES(1,'','',FALSE,'') ON DUPLICATE KEY UPDATE id=id;

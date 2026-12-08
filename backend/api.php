@@ -49,6 +49,13 @@ try {
         if ($method === 'PATCH') { if (!integer($body['fee'] ?? null,0,1000000) || !is_bool($body['active'] ?? null)) fail('Enter a valid delivery charge and status.'); if (sql('UPDATE delivery_cities SET fee=?,active=? WHERE id=?',[$body['fee'],$body['active'],$id])->rowCount() === 0) fail('City not found.',404); respond(['ok'=>true]); }
         if ($method === 'DELETE') { if (sql('DELETE FROM delivery_cities WHERE id=?',[$id])->rowCount() === 0) fail('City not found.',404); respond(['ok'=>true]); }
     }
+    if ($path === '/api/checkout-settings' && $method === 'GET') respond(publicCheckoutSettings(checkoutSettings()));
+    if ($path === '/api/admin/checkout-settings' && $method === 'GET') respond(checkoutSettings());
+    if ($path === '/api/admin/checkout-settings' && $method === 'PUT') {
+        foreach (['checkout_message','success_message','transfer_instructions'] as $key) if (isset($body[$key]) && is_string($body[$key])) $body[$key] = trim($body[$key]);
+        if (!validCheckoutSettings($body)) fail('Check the checkout text and add transfer instructions before enabling online transfer.');
+        saveCheckoutSettings($body); respond(['ok'=>true]);
+    }
     if ($path === '/api/store-profile' && $method === 'GET') respond(row('SELECT tiktok,instagram,facebook,whatsapp FROM store_profile WHERE id=1'));
     if ($path === '/api/admin/store-profile' && $method === 'PUT') { foreach (['tiktok','instagram','facebook','whatsapp'] as $key) if (isset($body[$key]) && is_string($body[$key])) $body[$key]=trim($body[$key]); if (!validProfile($body)) fail('Use valid HTTPS links for TikTok, Instagram, Facebook and a chat.whatsapp.com group.'); saveProfile($body); respond(['ok'=>true]); }
     if ($path === '/api/admin/promotions' && $method === 'GET') respond(decodedRows('SELECT * FROM promotions ORDER BY code'));
@@ -62,14 +69,21 @@ try {
     if ($path === '/api/checkout/quote' && $method === 'POST') { checkRate('public',60); respond(quote($body['items'] ?? null,$body['promoCode'] ?? '',$body['cityId'] ?? null)); }
     if ($path === '/api/orders' && $method === 'POST') {
         checkRate('public',60);
-        if (!text($body['customer'] ?? null,150,true) || !text($body['email'] ?? null,254,true) || !preg_match('/^\S+@\S+\.\S+$/D',$body['email']) || !text($body['phone'] ?? null,25,true) || !preg_match('/^[+0-9 ()-]{7,25}$/D',$body['phone']) || !text($body['address'] ?? null,1000,true) || !text($body['postalCode'] ?? '',20) || !text($body['orderNote'] ?? '',1000) || ($body['paymentMethod'] ?? '') !== 'cod' || !integer($body['expectedTotal'] ?? null,0,2147483647)) fail('Please check your contact and delivery details.');
+        if (!text($body['customer'] ?? null,150,true) || !text($body['email'] ?? null,254,true) || !preg_match('/^\S+@\S+\.\S+$/D',$body['email']) || !text($body['phone'] ?? null,25,true) || !preg_match('/^[+0-9 ()-]{7,25}$/D',$body['phone']) || !text($body['address'] ?? null,1000,true) || !text($body['postalCode'] ?? '',20) || !text($body['orderNote'] ?? '',1000) || !in_array($body['paymentMethod'] ?? '', ['cod','transfer'], true) || !integer($body['expectedTotal'] ?? null,0,2147483647)) fail('Please check your contact and delivery details.');
         $result=transaction(function () use ($body) {
+            $transfer = $body['paymentMethod'] === 'transfer';
+            $settings = checkoutSettings($transfer);
+            if ($transfer) {
+                $version = $body['transferVersion'] ?? '';
+                if (!$settings['transfer_enabled'] || !text($settings['transfer_instructions'], 4000, true)) fail('Online transfer is not available. Please refresh checkout.');
+                if (!is_string($version) || !hash_equals(hash('sha256', $settings['transfer_instructions']), $version)) fail('Transfer instructions have changed. Please refresh checkout before ordering.');
+            }
             $q=quote($body['items'] ?? null,$body['promoCode'] ?? '',$body['cityId'] ?? null,true);
             if ($q['total'] !== $body['expectedTotal']) fail('Your order total has changed. Please review your updated total.');
             $id='SC-'.strtoupper(bin2hex(random_bytes(6)));
-            sql('INSERT INTO orders(id,customer,email,phone,address,city,postal_code,order_note,payment_method,items,total,status,subtotal,discount,promo_code,delivery_fee) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$id,trim($body['customer']),trim($body['email']),trim($body['phone']),trim($body['address']),$q['city'],trim($body['postalCode'] ?? ''),trim($body['orderNote'] ?? ''),'Cash on delivery',encode($q['items']),$q['total'],'New',$q['subtotal'],$q['discount'],$q['promoCode'],$q['deliveryFee']]);
+            sql('INSERT INTO orders(id,customer,email,phone,address,city,postal_code,order_note,payment_method,items,total,status,subtotal,discount,promo_code,delivery_fee) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$id,trim($body['customer']),trim($body['email']),trim($body['phone']),trim($body['address']),$q['city'],trim($body['postalCode'] ?? ''),trim($body['orderNote'] ?? ''),$transfer ? 'Online transfer' : 'Cash on delivery',encode($q['items']),$q['total'],'New',$q['subtotal'],$q['discount'],$q['promoCode'],$q['deliveryFee']]);
             if ($q['promoCode'] !== '') sql('UPDATE promotions SET used_count=used_count+1 WHERE code=?',[$q['promoCode']]);
-            return array_merge(['id'=>$id],$q);
+            return array_merge(['id'=>$id,'paymentMethod'=>$transfer ? 'Online transfer' : 'Cash on delivery','transferInstructions'=>$transfer ? $settings['transfer_instructions'] : '', 'successMessage'=>$settings['success_message']],$q);
         }); respond($result,201);
     }
     if (preg_match('~^/api/products/([^/]+)/reviews$~',$path,$m)) {
@@ -81,7 +95,7 @@ try {
     if (preg_match('~^/api/admin/reviews/([^/]+)$~',$path,$m) && $method === 'DELETE') { sql('DELETE FROM reviews WHERE id=?',[rawurldecode($m[1])]); respond(['ok'=>true]); }
     if ($path === '/api/admin/orders' && $method === 'GET') respond(decodedRows('SELECT * FROM orders ORDER BY date DESC'));
     if (preg_match('~^/api/admin/orders/([^/]+)$~',$path,$m) && $method === 'PATCH') { if (!in_array($body['status'] ?? null,['New','Processing','Fulfilled','Cancelled'],true)) fail('Invalid status.'); if (sql('UPDATE orders SET status=? WHERE id=?',[$body['status'],rawurldecode($m[1])])->rowCount() === 0) fail('Order not found.',404); respond(['ok'=>true]); }
-    if ($path === '/api/admin/backup' && $method === 'GET') respond(['version'=>5,'products'=>decodedRows('SELECT * FROM products ORDER BY id'),'orders'=>decodedRows('SELECT * FROM orders ORDER BY date DESC'),'reviews'=>decodedRows('SELECT * FROM reviews ORDER BY date DESC'),'promotions'=>decodedRows('SELECT * FROM promotions ORDER BY code'),'cities'=>decodedRows('SELECT * FROM delivery_cities ORDER BY name'),'profile'=>row('SELECT tiktok,instagram,facebook,whatsapp FROM store_profile WHERE id=1')]);
+    if ($path === '/api/admin/backup' && $method === 'GET') respond(['version'=>6,'checkout_settings'=>checkoutSettings(),'products'=>decodedRows('SELECT * FROM products ORDER BY id'),'orders'=>decodedRows('SELECT * FROM orders ORDER BY date DESC'),'reviews'=>decodedRows('SELECT * FROM reviews ORDER BY date DESC'),'promotions'=>decodedRows('SELECT * FROM promotions ORDER BY code'),'cities'=>decodedRows('SELECT * FROM delivery_cities ORDER BY name'),'profile'=>row('SELECT tiktok,instagram,facebook,whatsapp FROM store_profile WHERE id=1')]);
     if ($path === '/api/admin/restore' && $method === 'POST') { try { restore($body); } catch (PDOException $e) { if (in_array($e->errorInfo[1] ?? null, [1062, 1264, 1406, 1451, 1452, 3819], true)) fail('Invalid backup.'); throw $e; } respond(['ok'=>true]); }
     fail('Not found.',404);
 } catch (HttpError $e) { respond(['error'=>$e->getMessage()],$e->status); }
