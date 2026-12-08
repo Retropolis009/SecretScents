@@ -17,6 +17,14 @@ check(rejects(fn()=>promotionValues('TEST',['discount_type'=>'percent','discount
 check(rejects(fn()=>promotionValues('TEST',['discount_value'=>10,'starts_at'=>'2026-12-10T00:00:00Z','ends_at'=>'2026-12-01T00:00:00Z'])),'Invalid dates accepted');
 $profile=['tiktok'=>'https://tiktok.com/@a','instagram'=>'https://instagram.com/a','facebook'=>'','whatsapp'=>'https://chat.whatsapp.com/a'];
 check(validProfile($profile),'Valid profile rejected');$profile['instagram']='https://instagram.com.evil.example/';check(!validProfile($profile),'Invalid host accepted');
+$settings=['checkout_message'=>'Welcome','success_message'=>'Thank you','transfer_enabled'=>true,'transfer_instructions'=>"Bank\nAccount"];
+check(validCheckoutSettings($settings),'Valid checkout settings rejected');
+check(!validCheckoutSettings(array_merge($settings,['transfer_instructions'=>'  '])),'Enabled transfer without instructions accepted');
+check(validCheckoutSettings(array_merge($settings,['transfer_enabled'=>false,'transfer_instructions'=>''])),'Disabled transfer should allow empty instructions');
+check(!validCheckoutSettings(array_merge($settings,['transfer_enabled'=>1])),'Non-boolean transfer flag accepted');
+check(!validCheckoutSettings(array_merge($settings,['checkout_message'=>str_repeat('x',2001)])),'Overlong checkout message accepted');
+check(publicCheckoutSettings($settings)['transfer_version']===hash('sha256', $settings['transfer_instructions']),'Transfer version mismatch');
+check(publicCheckoutSettings(array_merge($settings,['transfer_enabled'=>false]))['transfer_instructions']==='','Disabled instructions exposed');
 $legacy='0123456789abcdef0123456789abcdef:e11d84370437e946801cf04dc2e60f9d56c696beffe896092cee0e389d23d783195c0103895cb13101e58702b2d8eb62e38a7baa5bcfd17e4469a9dddd710ca8';
 check(verifyAdminPassword('test-password',$legacy),'Node scrypt password incompatible');check(!verifyAdminPassword('wrong',$legacy),'Wrong password accepted');
 check(verifyAdminPassword('test-password',password_hash('test-password',PASSWORD_DEFAULT)),'PHP password incompatible');

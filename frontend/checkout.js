@@ -53,14 +53,16 @@ async function request(url, body) {
 }
 async function start() {
   try {
-    const [productResponse, cityResponse] = await Promise.all([
+    const [productResponse, cityResponse, settingsResponse] = await Promise.all([
       fetch("/api/products"),
       fetch("/api/delivery-cities"),
+      fetch("/api/checkout-settings"),
     ]);
-    if (!productResponse.ok || !cityResponse.ok)
+    if (!productResponse.ok || !cityResponse.ok || !settingsResponse.ok)
       throw Error("Could not load checkout. Please try again later.");
     const products = await productResponse.json(),
-      cities = await cityResponse.json();
+      cities = await cityResponse.json(),
+      settings = await settingsResponse.json();
     const items = cart.map((c) => ({
       ...c,
       product: products.find((p) => p.id === c.id),
@@ -93,8 +95,10 @@ async function start() {
   <label>STREET ADDRESS<input name="address" autocomplete="street-address" maxlength="1000" placeholder="House, street and area" required></label>
   <label>POSTAL CODE <small>(OPTIONAL)</small><input name="postalCode" autocomplete="postal-code" maxlength="20"></label>
   <label>ORDER NOTES <small>(OPTIONAL)</small><textarea name="orderNote" maxlength="1000" placeholder="Delivery instructions"></textarea></label>
-  <label>PAYMENT METHOD<select name="paymentMethod" required><option value="cod">Cash on delivery</option></select></label>
-  <p class="checkout-note">No online payment is collected. Your delivery charge and final order total are confirmed when you place the order.</p><p class="form-error" role="alert" id="order-error"></p><button class="button black wide" id="place-order" disabled>PLACE ORDER →</button></form></section>
+  <label>PAYMENT METHOD<select name="paymentMethod" required><option value="cod">Cash on delivery</option>${settings.transfer_enabled ? '<option value="transfer">Online transfer</option>' : ''}</select></label>
+  <div id="transfer-details" class="checkout-note checkout-copy" hidden><strong>Online transfer instructions</strong><p>${esc(settings.transfer_instructions)}</p><p>Transfer is made outside this site. Payment is not collected or verified by this site.</p></div>
+  ${settings.checkout_message ? `<p class="checkout-note checkout-copy">${esc(settings.checkout_message)}</p>` : ""}
+  <p class="checkout-note">Your delivery charge and final order total are confirmed when you place the order. Payment status is not tracked by this site.</p><p class="form-error" role="alert" id="order-error"></p><button class="button black wide" id="place-order" disabled>PLACE ORDER →</button></form></section>
   <aside class="checkout-summary"><div class="eyebrow">02 / YOUR BAG</div><h2>Order <em>summary.</em></h2>${items.map((i) => `<div class="cart-item"><img src="${esc(image(i.product))}" alt=""><div><div class="eyebrow">${esc(i.product.family)}</div><h3>${esc(i.product.name)}</h3><p>50 ML · QTY ${i.qty}</p></div><strong>${money(i.product.price * i.qty)}</strong></div>`).join("")}
   <div class="promo-box"><label for="promo-code">PROMOTION CODE</label><div class="promo-input"><input id="promo-code" maxlength="30" placeholder="Enter code" autocomplete="off"><button type="button" id="apply-promo">APPLY</button></div><p id="promo-message" aria-live="polite"></p></div>
   <div class="price-breakdown"><div><span>Subtotal</span><b id="subtotal">${money(subtotal)}</b></div><div><span>Discount</span><b id="discount">− ${money(0)}</b></div><div><span>Delivery</span><b id="delivery">Select a city</b></div><div class="cart-total"><span>Total</span><b id="total">—</b></div></div></aside>`;
@@ -145,6 +149,8 @@ async function start() {
         $("#order-error").textContent = e.message;
       }
     }
+    const payment = $("[name=paymentMethod]");
+    payment.addEventListener("change", () => { $("#transfer-details").hidden = payment.value !== "transfer"; });
     city.addEventListener("change", () => updateQuote(appliedCode));
     input.addEventListener("input", () => {
       const hadCode = !!appliedCode;
@@ -184,6 +190,7 @@ async function start() {
           postalCode: f.get("postalCode"),
           orderNote: f.get("orderNote"),
           paymentMethod: f.get("paymentMethod"),
+          transferVersion: settings.transfer_version || "",
           cityId: city.value,
           items: cartItems,
           promoCode: appliedCode,
@@ -194,7 +201,7 @@ async function start() {
         } catch {}
         $("#checkout-content").className = "order-success";
         $("#checkout-content").innerHTML =
-          `<div class="eyebrow">ORDER RECEIVED</div><h2>Thank <em>you.</em></h2><p>Your order <strong>${esc(data.id)}</strong> is recorded for ${esc(data.city)}. Subtotal: <strong>${money(data.subtotal)}</strong>; discount: <strong>− ${money(data.discount)}</strong>; delivery: <strong>${money(data.deliveryFee)}</strong>; total: <strong>${money(data.total)}</strong>. Payment is cash on delivery. No online payment has been collected.</p><a href="/products.html" class="button black">BACK TO THE COLLECTION →</a>`;
+          `<div class="eyebrow">ORDER RECEIVED</div><h2>Thank <em>you.</em></h2><p>Your order <strong>${esc(data.id)}</strong> is recorded for ${esc(data.city)}. Subtotal: <strong>${money(data.subtotal)}</strong>; discount: <strong>− ${money(data.discount)}</strong>; delivery: <strong>${money(data.deliveryFee)}</strong>; total: <strong>${money(data.total)}</strong>. Payment method: ${esc(data.paymentMethod || 'Cash on delivery')}. ${data.paymentMethod === 'Online transfer' ? 'Transfer is external; payment is not collected or verified by this site.' : 'Payment is due on delivery.'}</p>${data.transferInstructions ? `<div class="checkout-copy"><strong>Transfer instructions</strong><p>${esc(data.transferInstructions)}</p></div>` : ''}${data.successMessage ? `<p class="checkout-copy">${esc(data.successMessage)}</p>` : ''}<a href="/products.html" class="button black">BACK TO THE COLLECTION →</a>`;
       } catch (error) {
         $("#order-error").textContent = error.message;
         place.disabled = cartChanged;

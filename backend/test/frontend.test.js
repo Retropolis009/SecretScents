@@ -13,6 +13,7 @@ function store(savedCart = null, failProducts = false, hash = '') {
   w.fetch = async url => {
     if (url === '/api/products') { if (failProducts) throw Error('offline'); return reply([product]); }
     if (url === '/api/store-profile') return reply({});
+    if (url === '/api/admin/checkout-settings') return reply({checkout_message:'',success_message:'',transfer_enabled:false,transfer_instructions:''});
     if (url === '/api/admin/session') return reply({ email: 'admin@example.com' });
     if (url === '/api/admin/orders' || url === '/api/admin/promotions' || url === '/api/admin/reviews' || url === '/api/admin/delivery-cities' || url.endsWith('/reviews')) return reply([]);
     throw Error(url);
@@ -50,13 +51,13 @@ test('product editor saves and previews descriptions without overwriting admin f
   w.localStorage.setItem('ss-cart',JSON.stringify([{id:'p',qty:1}]));w.dispatchEvent(new w.StorageEvent('storage',{key:'ss-cart',newValue:w.localStorage.getItem('ss-cart')}));assert.equal(w.document.querySelector('[name="description"]').value,'New description');
   form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();assert.equal(payload.description,'New description');dom.window.close();
 });
-function checkout() {
+function checkout(settings = {checkout_message:'',transfer_enabled:false,transfer_instructions:'',transfer_version:''}) {
   const dom=new JSDOM(read('checkout.html'),{url:'https://store.example/checkout.html',runScripts:'outside-only'}),w=dom.window;
   w.localStorage.setItem('ss-cart',JSON.stringify([{id:'p',qty:2}]));let orderData,completeOrder;
   w.fetch=async(url,opts={})=>{
-    if(url==='/api/products') return reply([product]);if(url==='/api/delivery-cities')return reply([{id:'c',name:'Karachi',fee:250}]);if(url==='/api/store-profile')return reply({});
+    if(url==='/api/products') return reply([product]);if(url==='/api/delivery-cities')return reply([{id:'c',name:'Karachi',fee:250}]);if(url==='/api/store-profile')return reply({});if(url==='/api/checkout-settings')return reply(settings);
     if(url==='/api/checkout/quote')return reply({subtotal:2000,discount:0,deliveryFee:250,total:2250,promoCode:'',city:'Karachi'});
-    if(url==='/api/orders'){orderData=JSON.parse(opts.body);return new Promise(resolve=>{completeOrder=()=>resolve(reply({id:'order-1',subtotal:2000,discount:0,deliveryFee:250,total:2250,city:'Karachi'}))})}throw Error(url);
+    if(url==='/api/orders'){orderData=JSON.parse(opts.body);return new Promise(resolve=>{completeOrder=()=>resolve(reply({id:'order-1',subtotal:2000,discount:0,deliveryFee:250,total:2250,city:'Karachi',paymentMethod:orderData.paymentMethod==='transfer'?'Online transfer':'Cash on delivery',transferInstructions:orderData.paymentMethod==='transfer'?settings.transfer_instructions:'',successMessage:'Thank you <friend>'}))})}throw Error(url);
   };
   w.eval(read('checkout.js'));return {dom,w,orderData:()=>orderData,complete:()=>completeOrder()};
 }
@@ -65,4 +66,22 @@ test('checkout refresh uses saved bag, invalidates stale quotes across tabs and 
   let updated=JSON.stringify([{id:'p',qty:3}]);w.localStorage.setItem('ss-cart',updated);w.dispatchEvent(new w.StorageEvent('storage',{key:'ss-cart',newValue:updated}));assert.equal(w.document.querySelector('#place-order').disabled,true);assert.match(w.document.querySelector('#order-error').textContent,/changed in another tab/);w.document.querySelector('#order-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));assert.equal(c.orderData(),undefined);c.dom.window.close();
   c=checkout();w=c.w;await tick();city=w.document.querySelector('#city');city.value='c';city.dispatchEvent(new w.Event('change'));await tick();w.document.querySelector('#order-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));assert.equal(c.orderData().items[0].qty,2);updated=JSON.stringify([{id:'p',qty:4}]);w.localStorage.setItem('ss-cart',updated);w.dispatchEvent(new w.StorageEvent('storage',{key:'ss-cart',newValue:updated}));c.complete();await tick();assert.equal(w.localStorage.getItem('ss-cart'),updated);assert.match(w.document.querySelector('#checkout-content').textContent,/ORDER RECEIVED/);c.dom.window.close();
   c=checkout();w=c.w;await tick();city=w.document.querySelector('#city');city.value='c';city.dispatchEvent(new w.Event('change'));await tick();w.document.querySelector('#order-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));c.complete();await tick();assert.equal(w.localStorage.getItem('ss-cart'),null);c.dom.window.close();
+});
+
+test('checkout displays editable text and external transfer instructions safely',async()=>{
+  const settings={checkout_message:'Welcome <script>\nPlease review',transfer_enabled:true,transfer_instructions:'Bank <b>\nAccount 123',transfer_version:'current-hash'};
+  let c=checkout(settings),w=c.w;await tick();
+  assert.equal(w.document.querySelector('.checkout-copy:not(#transfer-details)').textContent,settings.checkout_message);
+  const payment=w.document.querySelector('[name="paymentMethod"]');assert.equal(payment.value,'cod');assert.equal(w.document.querySelector('#transfer-details').hidden,true);
+  payment.value='transfer';payment.dispatchEvent(new w.Event('change'));assert.equal(w.document.querySelector('#transfer-details').hidden,false);assert.match(w.document.querySelector('#transfer-details').textContent,/Bank <b>/);assert.equal(w.document.querySelector('#transfer-details b'),null);
+  const city=w.document.querySelector('#city');city.value='c';city.dispatchEvent(new w.Event('change'));await tick();
+  w.document.querySelector('#order-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));assert.equal(c.orderData().paymentMethod,'transfer');assert.equal(c.orderData().transferVersion,'current-hash');c.complete();await tick();
+  assert.match(w.document.querySelector('#checkout-content').textContent,/Online transfer/);assert.match(w.document.querySelector('#checkout-content').textContent,/not collected or verified/);assert.match(w.document.querySelector('#checkout-content').textContent,/Bank <b>/);assert.equal(w.document.querySelector('#checkout-content b'),null);assert.match(w.document.querySelector('#checkout-content').textContent,/Thank you <friend>/);c.dom.window.close();
+  c=checkout();w=c.w;await tick();assert.equal(w.document.querySelector('option[value="transfer"]'),null);c.dom.window.close();
+});
+test('admin checkout settings can be edited and saved',async()=>{
+  const dom=store(null,false,'#admin'),w=dom.window;let saved;
+  const original=w.fetch;w.fetch=async(url,options={})=>{if(url==='/api/admin/checkout-settings'&&options.method==='PUT'){saved=JSON.parse(options.body);return reply({ok:true})}if(url==='/api/admin/checkout-settings'&&saved)return reply(saved);return original(url,options)};
+  await tick();w.document.querySelector('[data-action="tab"][data-value="Checkout"]').click();const form=w.document.querySelector('#checkout-settings-form');
+  form.elements.checkout_message.value='Welcome';form.elements.success_message.value='Thanks';form.elements.transfer_enabled.checked=true;form.elements.transfer_instructions.value='Bank details\nAccount 123';form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();assert.equal(saved.transfer_enabled,true);assert.equal(saved.transfer_instructions,'Bank details\nAccount 123');assert.equal(w.document.querySelector('[name="success_message"]').value,'Thanks');dom.window.close();
 });

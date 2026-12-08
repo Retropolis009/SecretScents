@@ -98,6 +98,30 @@ test('MySQL checkout, administration and persistence', { skip: check.status !== 
     r=await request('/api/admin/restore',json('POST',backup,cookie));assert.equal(r.res.status,200);r=await request('/api/store-profile');assert.deepEqual(r.data,profile);r=await request('/api/delivery-cities');assert.equal(r.data[0].name,'Karachi');
     await stop();await start();r=await request('/api/products');assert.equal(r.data[0].description,product.description);
     r=await request('/api/admin/products/'+product.id,json('PUT',product,cookie));assert.equal(r.res.status,200);r=await request('/api/admin/orders',{headers:{cookie}});assert.equal(r.data[0].id,orderId);r=await request('/api/store-profile');assert.deepEqual(r.data,profile);
+    // Checkout settings are authenticated, safely migrated, restored, and never imply payment verification.
+    const settings={checkout_message:'Welcome <all>\nPlease review',success_message:'Thank you',transfer_enabled:true,transfer_instructions:'Bank name\nAccount 123'};
+    r=await request('/api/admin/checkout-settings');assert.equal(r.res.status,401);
+    r=await request('/api/admin/checkout-settings',json('PUT',settings));assert.equal(r.res.status,401);
+    r=await request('/api/checkout-settings');assert.equal(r.data.transfer_enabled,false);
+    const transferOrder={...order,paymentMethod:'transfer',promoCode:'',expectedTotal:2893};
+    r=await request('/api/orders',json('POST',transferOrder));assert.equal(r.res.status,400);
+    r=await request('/api/admin/checkout-settings',json('PUT',{...settings,transfer_instructions:'  '},cookie));assert.equal(r.res.status,400);
+    r=await request('/api/admin/checkout-settings',json('PUT',settings,cookie));assert.equal(r.res.status,200);
+    r=await request('/api/checkout-settings');assert.equal(r.data.transfer_instructions,settings.transfer_instructions);assert.equal(r.data.success_message,undefined);const version=r.data.transfer_version;
+    r=await request('/api/orders',json('POST',{...transferOrder,transferVersion:'stale'}));assert.equal(r.res.status,400);
+    r=await request('/api/admin/checkout-settings',json('PUT',{...settings,transfer_instructions:'Updated bank details'},cookie));assert.equal(r.res.status,200);
+    r=await request('/api/orders',json('POST',{...transferOrder,transferVersion:version}));assert.equal(r.res.status,400);
+    r=await request('/api/admin/checkout-settings',json('PUT',settings,cookie));assert.equal(r.res.status,200);
+    r=await request('/api/orders',json('POST',{...transferOrder,transferVersion:version}));assert.equal(r.res.status,201);assert.equal(r.data.paymentMethod,'Online transfer');assert.equal(r.data.transferInstructions,settings.transfer_instructions);assert.equal(r.data.successMessage,settings.success_message);const transferId=r.data.id;
+    r=await request('/api/admin/orders',{headers:{cookie}});assert.equal(r.data.find(o=>o.id===transferId).payment_method,'Online transfer');assert.equal(r.data.find(o=>o.id===orderId).payment_method,'Cash on delivery');
+    r=await request('/api/admin/backup',{headers:{cookie}});const settingsBackup=r.data;assert.deepEqual(settingsBackup.checkout_settings,settings);
+    r=await request('/api/admin/checkout-settings',json('PUT',{...settings,transfer_enabled:false},cookie));assert.equal(r.res.status,200);
+    r=await request('/api/checkout-settings');assert.equal(r.data.transfer_instructions,'');
+    r=await request('/api/orders',json('POST',{...transferOrder,transferVersion:version}));assert.equal(r.res.status,400);
+    const oldBackup={...settingsBackup};delete oldBackup.checkout_settings;
+    r=await request('/api/admin/restore',json('POST',oldBackup,cookie));assert.equal(r.res.status,200);r=await request('/api/admin/checkout-settings',{headers:{cookie}});assert.equal(r.data.transfer_enabled,false);
+    r=await request('/api/admin/restore',json('POST',settingsBackup,cookie));assert.equal(r.res.status,200);r=await request('/api/admin/checkout-settings',{headers:{cookie}});assert.deepEqual(r.data,settings);
+    const migrationAgain=spawnSync(php,['migrate.php'],{env,encoding:'utf8'});assert.equal(migrationAgain.status,0,migrationAgain.stderr);r=await request('/api/admin/checkout-settings',{headers:{cookie}});assert.deepEqual(r.data,settings);
     r=await request('/api/admin/logout',json('POST',{},cookie));assert.equal(r.res.status,200);r=await request('/api/admin/orders',{headers:{cookie}});assert.equal(r.res.status,401);
   } finally {await stopProcess(peer);await stop();await db.end()}
 });
